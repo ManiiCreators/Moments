@@ -41,6 +41,8 @@ import ImpactDetails from "./screens/ImpactDetails";
 import ImpactComments from "./screens/ImpactComments";
 import EditMoment from "./screens/EditMoment";
 import MainTabs from "./navigation/MainTabs";
+import CommunityStories from "./screens/CommunityStories";
+import AroundYou from "./screens/AroundYou";
 
 
 const Stack = createNativeStackNavigator();
@@ -67,6 +69,7 @@ if (loading) {
   {user ? (
   <>
       <Stack.Screen name="MainTabs" component={MainTabs} />
+      <Stack.Screen name="CommunityStories" component={CommunityStories} />
       <Stack.Screen name="CreateImpact" component={CreateImpact} />
       <Stack.Screen name="CreateInitiative" component={CreateInitiative}/>
       <Stack.Screen name="RaiseYourVoice" component={RaiseYourVoice}/>
@@ -98,6 +101,7 @@ if (loading) {
       <Stack.Screen name="Messages" component={Messages}/>
       <Stack.Screen name="Chat" component={Chat}/>
       <Stack.Screen name="Notifications" component={Notifications}/>
+      <Stack.Screen name="AroundYou" component={AroundYou} />
     </>
   ) : (
     <>
