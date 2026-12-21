@@ -19,6 +19,8 @@ import { db } from "../firebase";
 import {
   collection,
   getDocs,
+  doc,
+  getDoc,
 } from "firebase/firestore";
 
 
@@ -34,65 +36,95 @@ export default function Search({ navigation }) {
   const [error, setError] = useState("");
 
 
-  // =====================================================
-  // LOAD SEARCH DATA
-  // =====================================================
+ // =====================================================
+// SECURE PEOPLE SEARCH
+// =====================================================
 
-  useEffect(() => {
+useEffect(() => {
+  let isActive = true;
 
-    const loadSearchData = async () => {
+  const searchPeople = async () => {
+    const username = searchText
+      .trim()
+      .replace(/^@/, "")
+      .toLowerCase();
 
-      try {
+    if (activeTab !== "People") return;
 
-        setLoading(true);
-        setError("");
+    if (username.length < 3) {
+      setUsers([]);
+      setError("");
+      setLoading(false);
+      return;
+    }
 
-        const usersSnapshot =
-          await getDocs(collection(db, "users"));
+    try {
+      setLoading(true);
+      setError("");
 
-        const usersData =
-          usersSnapshot.docs.map((userDoc) => ({
-            id: userDoc.id,
-            ...userDoc.data(),
-          }));
+      const lookupRef = doc(
+        db,
+        "usernameLookup",
+        username
+      );
 
+      const lookupSnap = await getDoc(lookupRef);
 
-        const postsSnapshot =
-          await getDocs(collection(db, "posts"));
-
-        const postsData =
-          postsSnapshot.docs.map((postDoc) => ({
-            id: postDoc.id,
-            ...postDoc.data(),
-          }));
-
-
-        setUsers(usersData);
-        setPosts(postsData);
-
-      } catch (error) {
-
-        console.log(
-          "SEARCH LOAD ERROR:",
-          error
-        );
-
-        setError(
-          "Unable to load search results."
-        );
-
-      } finally {
-
-        setLoading(false);
-
+      if (!lookupSnap.exists()) {
+        if (isActive) setUsers([]);
+        return;
       }
-    };
 
+      const lookupData = lookupSnap.data();
 
-    loadSearchData();
+      if (
+        !lookupData.uid ||
+        lookupData.username !== username
+      ) {
+        if (isActive) setUsers([]);
+        return;
+      }
 
-  }, []);
+      const profileRef = doc(
+        db,
+        "publicProfiles",
+        lookupData.uid
+      );
 
+      const profileSnap = await getDoc(profileRef);
+
+      if (!profileSnap.exists()) {
+        if (isActive) setUsers([]);
+        return;
+      }
+
+      if (isActive) {
+        setUsers([
+          {
+            id: profileSnap.id,
+            ...profileSnap.data(),
+          },
+        ]);
+      }
+    } catch (err) {
+      console.log("PEOPLE SEARCH ERROR:", err);
+
+      if (isActive) {
+        setUsers([]);
+        setError("Unable to search people. Please try again.");
+      }
+    } finally {
+      if (isActive) setLoading(false);
+    }
+  };
+
+  const timer = setTimeout(searchPeople, 300);
+
+  return () => {
+    isActive = false;
+    clearTimeout(timer);
+  };
+}, [searchText, activeTab]);
 
   // =====================================================
   // SEARCH TEXT
@@ -106,28 +138,8 @@ export default function Search({ navigation }) {
   // FILTER PEOPLE
   // =====================================================
 
-  const filteredUsers = useMemo(() => {
-
-    if (!normalizedSearch) {
-      return [];
-    }
-
-    return users.filter((user) => {
-
-      const name =
-        user.name?.toLowerCase() || "";
-
-      const bio =
-        user.bio?.toLowerCase() || "";
-
-      return (
-        name.includes(normalizedSearch) ||
-        bio.includes(normalizedSearch)
-      );
-
-    });
-
-  }, [users, normalizedSearch]);
+const filteredUsers = users;
+ 
 
 
   // =====================================================

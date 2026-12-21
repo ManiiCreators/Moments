@@ -1,0 +1,667 @@
+rules_version = '2';
+
+service cloud.firestore {
+
+  match /databases/{database}/documents {
+
+
+    // =========================================================
+    // USERS
+    // =========================================================
+
+    match /users/{userId} {
+
+      // Logged-in users can view profiles
+      allow read: if request.auth != null;
+
+
+      // User can create only their own profile
+      allow create: if request.auth != null
+                    && request.auth.uid == userId
+                    && request.resource.data.uid == userId;
+
+
+      // User can update their own profile
+      //
+      // Another logged-in user can ONLY change
+      // the followers field when following/unfollowing.
+      allow update: if request.auth != null
+                    && (
+
+                      // OWN PROFILE
+                      request.auth.uid == userId
+
+                      ||
+
+                      // FOLLOW / UNFOLLOW
+                      (
+                        request.resource.data.diff(resource.data)
+                          .affectedKeys()
+                          .hasOnly(['followers'])
+
+                        && request.resource.data.followers is list
+                        && resource.data.followers is list
+
+                        && (
+
+                          // ADD CURRENT USER AS FOLLOWER
+                          (
+                            request.resource.data.followers.size()
+                              == resource.data.followers.size() + 1
+
+                            && request.resource.data.followers
+                                .hasAll(resource.data.followers)
+
+                            && request.resource.data.followers
+                                .hasAny([request.auth.uid])
+
+                            && !resource.data.followers
+                                .hasAny([request.auth.uid])
+                          )
+
+                          ||
+
+                          // REMOVE CURRENT USER AS FOLLOWER
+                          (
+                            request.resource.data.followers.size()
+                              == resource.data.followers.size() - 1
+
+                            && resource.data.followers
+                                .hasAll(request.resource.data.followers)
+
+                            && resource.data.followers
+                                .hasAny([request.auth.uid])
+
+                            && !request.resource.data.followers
+                                .hasAny([request.auth.uid])
+                          )
+                        )
+                      )
+                    );
+
+
+      // User can delete only their own profile
+      allow delete: if request.auth != null
+                    && request.auth.uid == userId;
+    }
+
+
+
+    // =========================================================
+    // POSTS
+    // =========================================================
+
+    match /posts/{postId} {
+
+      // Logged-in users can view Moments
+      allow read: if request.auth != null;
+
+
+      // Create Moment
+      //
+      // The userId inside the post MUST be the
+      // authenticated user's UID.
+      allow create: if request.auth != null
+                    && request.resource.data.userId == request.auth.uid;
+
+
+      // Update post
+      allow update: if request.auth != null
+                    && (
+
+                      // POST OWNER CAN UPDATE THEIR POST
+                      request.auth.uid == resource.data.userId
+
+                      ||
+
+                      // LIKE / UNLIKE
+                      (
+                        request.resource.data.diff(resource.data)
+                          .affectedKeys()
+                          .hasOnly(['likes', 'likedBy'])
+
+                        && request.resource.data.likedBy is list
+
+                        && (
+
+                          // LIKE
+                          (
+                            request.resource.data.likes
+                              == resource.data.likes + 1
+
+                            && request.resource.data.likedBy.size()
+                              == resource.data.likedBy.size() + 1
+
+                            && request.resource.data.likedBy
+                                .hasAll(resource.data.likedBy)
+
+                            && request.resource.data.likedBy
+                                .hasAny([request.auth.uid])
+
+                            && !resource.data.likedBy
+                                .hasAny([request.auth.uid])
+                          )
+
+                          ||
+
+                          // UNLIKE
+                          (
+                            request.resource.data.likes
+                              == resource.data.likes - 1
+
+                            && request.resource.data.likedBy.size()
+                              == resource.data.likedBy.size() - 1
+
+                            && resource.data.likedBy
+                                .hasAll(request.resource.data.likedBy)
+
+                            && resource.data.likedBy
+                                .hasAny([request.auth.uid])
+
+                            && !request.resource.data.likedBy
+                                .hasAny([request.auth.uid])
+                          )
+                        )
+                      )
+
+                      ||
+
+                      // SAVE / UNSAVE
+                      (
+                        request.resource.data.diff(resource.data)
+                          .affectedKeys()
+                          .hasOnly(['savedBy'])
+
+                        && request.resource.data.savedBy is list
+
+                        && (
+
+                          // SAVE
+                          (
+                            request.resource.data.savedBy.size()
+                              == resource.data.savedBy.size() + 1
+
+                            && request.resource.data.savedBy
+                                .hasAll(resource.data.savedBy)
+
+                            && request.resource.data.savedBy
+                                .hasAny([request.auth.uid])
+
+                            && !resource.data.savedBy
+                                .hasAny([request.auth.uid])
+                          )
+
+                          ||
+
+                          // UNSAVE
+                          (
+                            request.resource.data.savedBy.size()
+                              == resource.data.savedBy.size() - 1
+
+                            && resource.data.savedBy
+                                .hasAll(request.resource.data.savedBy)
+
+                            && resource.data.savedBy
+                                .hasAny([request.auth.uid])
+
+                            && !request.resource.data.savedBy
+                                .hasAny([request.auth.uid])
+                          )
+                        )
+                      )
+
+                      ||
+
+                      // COMMENT COUNT
+                      (
+                        request.resource.data.diff(resource.data)
+                          .affectedKeys()
+                          .hasOnly(['comments'])
+
+                        && request.resource.data.comments
+                          == resource.data.comments + 1
+                      )
+                    );
+
+
+      // Only the owner can delete a Moment
+      allow delete: if request.auth != null
+                    && request.auth.uid == resource.data.userId;
+
+
+
+      // =======================================================
+      // COMMENTS SUBCOLLECTION
+      // =======================================================
+
+      match /comments/{commentId} {
+
+        // Logged-in users can read comments
+        allow read: if request.auth != null;
+
+
+        // User can create a comment only as themselves
+        allow create: if request.auth != null
+                      && request.resource.data.userId
+                          == request.auth.uid;
+
+
+        // Users cannot modify existing comments
+        allow update: if false;
+
+
+        // Users cannot delete comments for now
+        allow delete: if false;
+      }
+
+     // COMMENTS UNDER POSTS
+match /comments/{commentId} {
+  allow read: if request.auth != null;
+
+  allow create: if request.auth != null
+    && request.resource.data.userId == request.auth.uid;
+
+  allow update, delete: if false;
+}
+      
+    }
+
+
+
+    // =========================================================
+    // NOTIFICATIONS
+    // =========================================================
+
+    match /Notification/{notificationId} {
+
+      // Only notification owner can read notifications
+      allow read: if request.auth != null
+                  && resource.data.userId == request.auth.uid;
+
+
+      // Logged-in user can create a notification
+      // only claiming themselves as sender.
+      allow create: if request.auth != null
+                    && request.resource.data.senderId
+                        == request.auth.uid;
+
+
+      // Notification owner can update it
+      // (for example mark as read)
+      allow update: if request.auth != null
+                    && resource.data.userId == request.auth.uid;
+
+
+      // Notification owner can delete it
+      allow delete: if request.auth != null
+                    && resource.data.userId == request.auth.uid;
+    }
+    
+    
+    // =========================================================
+// CHATS
+// =========================================================
+
+match /chats/{chatId} {
+
+  // Only chat participants can read the chat
+  allow read: if request.auth != null
+    && request.auth.uid in resource.data.participants;
+
+  // A logged-in user can create a chat only if they are
+  // included in the participants list
+  allow create: if request.auth != null
+    && request.auth.uid in request.resource.data.participants;
+
+  // Only chat participants can update the chat
+  allow update: if request.auth != null
+    && request.auth.uid in resource.data.participants;
+
+  // Chat participants can delete the chat
+  allow delete: if request.auth != null
+    && request.auth.uid in resource.data.participants;
+
+
+
+  // =========================================================
+  // MESSAGES SUBCOLLECTION
+  // =========================================================
+
+  match /messages/{messageId} {
+
+    // Only chat participants can read messages
+    allow read: if request.auth != null
+      && request.auth.uid in get(
+        /databases/$(database)/documents/chats/$(chatId)
+      ).data.participants;
+
+    // Only chat participants can send messages
+    allow create: if request.auth != null
+      && request.auth.uid in get(
+        /databases/$(database)/documents/chats/$(chatId)
+      ).data.participants;
+
+    // No editing messages for now
+  allow update: if request.auth != null
+  && request.auth.uid in get(
+    /databases/$(database)/documents/chats/$(chatId)
+  ).data.participants;
+  
+    // Only the message sender can delete their message
+    allow delete: if request.auth != null
+      && resource.data.senderId == request.auth.uid;
+  }
+}
+
+
+
+    // =========================================================
+    // DEFAULT DENY
+    // =========================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+    
+// ================================
+// IMPACTS
+// ================================
+
+match /impacts/{impactId} {
+
+  // Anyone who is logged in can view public Impacts
+  allow read: if request.auth != null;
+
+  // User can create an Impact only for themselves
+  allow create: if request.auth != null
+    && request.resource.data.userId == request.auth.uid;
+
+  // Only the Impact owner can delete it
+  allow delete: if request.auth != null
+    && resource.data.userId == request.auth.uid;
+
+  // Only the Impact owner can update it
+ allow update: if request.auth != null
+  && (
+    // Impact owner can update their own Impact
+    resource.data.userId == request.auth.uid
+
+    ||
+
+    // Save / Unsave
+    (
+      request.resource.data.diff(resource.data)
+        .affectedKeys()
+        .hasOnly(['savedBy'])
+
+      && request.resource.data.savedBy is list
+
+      && (
+        // SAVE
+        (
+          request.resource.data.savedBy.size()
+            == resource.data.savedBy.size() + 1
+
+          && request.resource.data.savedBy
+            .hasAll(resource.data.savedBy)
+
+          && request.resource.data.savedBy
+            .hasAny([request.auth.uid])
+
+          && !resource.data.savedBy
+            .hasAny([request.auth.uid])
+        )
+
+        ||
+
+        // UNSAVE
+        (
+          request.resource.data.savedBy.size()
+            == resource.data.savedBy.size() - 1
+
+          && resource.data.savedBy
+            .hasAll(request.resource.data.savedBy)
+
+          && resource.data.savedBy
+            .hasAny([request.auth.uid])
+
+          && !request.resource.data.savedBy
+            .hasAny([request.auth.uid])
+        )        
+      )
+    )
+  );
+
+
+  // ==========================================
+  // IMPACT COMMENTS
+  // ==========================================
+
+
+  match /comments/{commentId} {
+
+    // Logged-in users can read Impact comments
+    allow read: if request.auth != null;
+
+    // Logged-in users can create comments as themselves
+    allow create: if request.auth != null
+      && request.resource.data.userId == request.auth.uid;
+
+    // Comments cannot be edited for now
+    allow update: if false;
+
+    // Comments cannot be deleted for now
+    allow delete: if false;
+  }
+
+  // SAVE / UNSAVE IMPACT
+  match /saves/{userId} {
+    allow read, create, delete: if request.auth != null
+      && request.auth.uid == userId;
+  }
+
+}
+
+
+
+  // ===============================
+// INITIATIVES
+// ===============================
+
+match /initiatives/{initiativeId} {
+
+  // Logged-in users can view Initiatives
+  allow read: if request.auth != null;
+
+  // User can create an Initiative only for themselves
+  allow create: if request.auth != null
+    && request.resource.data.userId == request.auth.uid;
+
+  // Only the Initiative owner can update it
+  allow update: if request.auth != null
+    && resource.data.userId == request.auth.uid;
+
+  // Only the Initiative owner can delete it
+  allow delete: if request.auth != null
+    && resource.data.userId == request.auth.uid;
+
+     // Initiative participation
+  match /participants/{userId} {
+    allow read: if request.auth != null;
+
+    allow create: if request.auth != null
+      && request.auth.uid == userId
+      && request.resource.data.userId == request.auth.uid
+      && request.resource.data.initiativeId == initiativeId;
+
+    allow delete: if request.auth != null
+      && request.auth.uid == userId;
+
+    allow update: if false;
+  }
+    
+}
+
+  
+  // =========================================================
+// SAVES SUBCOLLECTION
+// =========================================================
+
+match /saves/{userId} {
+
+  // User can see only their own saved record
+  allow read: if request.auth != null
+    && request.auth.uid == userId;
+
+  // User can save an Impact only as themselves
+  allow create: if request.auth != null
+    && request.auth.uid == userId
+    && request.resource.data.userId == request.auth.uid
+    && request.resource.data.impactId == impactId;
+
+  // User can remove only their own save
+  allow delete: if request.auth != null
+    && request.auth.uid == userId;
+
+  // Saved records cannot be edited
+  allow update: if false;
+}
+
+// ===============================
+// STORIES
+// ===============================
+
+match /stories/{storyId} {
+
+  // Authenticated users can view stories
+  allow read: if request.auth != null;
+
+  // Users can create only their own stories
+  allow create: if request.auth != null
+                && request.resource.data.uid == request.auth.uid;
+
+  // Users can update/delete only their own stories
+  allow update, delete: if request.auth != null
+                        && resource.data.uid == request.auth.uid;
+}
+
+// ==========================================
+// STORY VIEWS
+// ==========================================
+
+match /storyViews/{viewId} {
+
+  // Story owner can see views of their own stories
+  allow read: if request.auth != null
+              && resource.data.ownerUid == request.auth.uid;
+
+  // User can create their own story view
+  allow create: if request.auth != null
+                && request.resource.data.viewerUid == request.auth.uid;
+
+  // User can update their own view
+  allow update: if request.auth != null
+                && resource.data.viewerUid == request.auth.uid
+                && request.resource.data.viewerUid == request.auth.uid;
+
+  // Views cannot be deleted
+  allow delete: if false;
+}
+
+  // ===============================
+// STORY REPLIES
+// ===============================
+
+match /storyReplies/{replyId} {
+
+  // Users can read only their own story replies
+  allow read: if request.auth != null
+              && resource.data.ownerUid == request.auth.uid;
+
+  // Users can create replies only for themselves
+  allow create: if request.auth != null
+                && request.resource.data.ownerUid == request.auth.uid;
+
+  // Users can update/delete only their own replies
+  allow update, delete: if request.auth != null
+                        && resource.data.ownerUid == request.auth.uid;
+}
+
+
+    // ==========================================
+    // NEARBY PROFILES
+    // ==========================================
+
+    match /nearbyProfiles/{userId} {
+
+      // Only enabled profiles can be read
+      allow read: if request.auth != null
+                  && resource.data.enabled == true;
+
+     
+      // Users can create their own nearby profile
+      allow create: if request.auth != null
+                    && request.auth.uid == userId
+                    && request.resource.data.uid == userId
+                    && request.resource.data.keys().hasAll([
+                      'uid',
+                      'enabled',
+                      'areaName',
+                      'cityGroupKey',
+                      'updatedAt'
+                    ])
+                    && request.resource.data.keys().hasOnly([
+                      'uid',
+                      'enabled',
+                      'areaName',
+                      'cityGroupKey',
+                      'updatedAt'
+                    ])
+                    && request.resource.data.enabled == true
+                    && request.resource.data.areaName is string
+                    && request.resource.data.areaName.size() > 0
+                    && request.resource.data.cityGroupKey is string
+                    && request.resource.data.updatedAt is timestamp;
+
+
+
+      // Users can update only their own nearby profile
+      allow update: if request.auth != null
+                    && request.auth.uid == userId
+                    && request.resource.data.uid == userId
+                    && request.resource.data.keys().hasAll([
+                      'uid',
+                      'enabled',
+                      'areaName',
+                      'cityGroupKey',
+                      'updatedAt'
+                    ])
+                    && request.resource.data.keys().hasOnly([
+                      'uid',
+                      'enabled',
+                      'areaName',
+                      'cityGroupKey',
+                      'updatedAt'
+                    ])
+                    && request.resource.data.enabled is bool
+                    && request.resource.data.areaName is string
+                    && request.resource.data.areaName.size() > 0
+                    && request.resource.data.cityGroupKey is string
+                    && request.resource.data.updatedAt is timestamp
+                    && request.resource.data.diff(resource.data)
+                       .affectedKeys().hasOnly([
+                         'enabled',
+                         'areaName',
+                         'cityGroupKey',
+                         'updatedAt'
+                       ]);
+
+
+      // Users can delete their own nearby profile
+      allow delete: if request.auth != null
+                    && request.auth.uid == userId;
+    }
+
+  
+  }
+}

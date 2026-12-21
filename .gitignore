@@ -39,3 +39,14 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Firebase temporary logs
+firestore-debug.log
+firebase-debug.log
+ui-debug.log
+*.log
+
+# Environment secrets
+.env
+.env.*
+!.env.example

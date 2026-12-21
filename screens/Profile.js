@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
+import { Alert } from "react-native";
 
 import {
   View,
@@ -8,9 +9,6 @@ import {
   TouchableOpacity,
   Image,
   ScrollView,
-  Alert,
-
-
   ActivityIndicator,
   Dimensions,
 } from "react-native";
@@ -26,6 +24,11 @@ import { doc, getDoc, setDoc, updateDoc, collection, query, where, getDocs, } fr
 const { width } = Dimensions.get("window");
 
 export default function Profile({ navigation }) {
+
+  const openPrivacySettings = () => {
+  navigation.navigate("PrivacySettings");
+};
+
   const [loading, setLoading] = useState(false);
 
 const [name, setName] = useState("Mani");
@@ -39,6 +42,7 @@ const [bio, setBio] = useState(
   const [location, setLocation] = useState(
   "Kakinada, India"
   );
+  const [joinedDate, setJoinedDate] = useState("");
   const [profileImage, setProfileImage] = useState(null);
 
   const [myMoments, setMyMoments] = useState([]);
@@ -116,7 +120,7 @@ if (!uploadedImageUrl) {
 // Save Cloudinary URL to Firestore
 const docRef = doc(
   db,
-  "users",
+  "publicProfiles",
   auth.currentUser.uid
 );
 
@@ -151,146 +155,183 @@ useFocusEffect(
   }, [])
 );
 
+
 const loadProfile = async () => {
   try {
-    if (!auth.currentUser) return;
+    const currentUser = auth.currentUser;
+    if (!currentUser) return;
 
+    // Load public profile details
+    const publicRef = doc(
+      db,
+      "publicProfiles",
+      currentUser.uid
+    );
+
+    const publicSnap = await getDoc(publicRef);
+
+    if (!publicSnap.exists()) {
+      Alert.alert(
+        "Profile unavailable",
+        "Your public profile could not be found."
+      );
+      return;
+    }
+
+    const publicData = publicSnap.data();
+
+    // Load private account details
     const userRef = doc(
       db,
       "users",
-      auth.currentUser.uid
+      currentUser.uid
     );
 
     const userSnap = await getDoc(userRef);
+    const privateData = userSnap.exists()
+      ? userSnap.data()
+      : {};
+    
+      const accountCreatedAt =
+  publicData.createdAt || privateData.createdAt;
 
-    if (userSnap.exists()) {
-      const data = userSnap.data();
+if (accountCreatedAt) {
+  const date = accountCreatedAt.toDate
+    ? accountCreatedAt.toDate()
+    : new Date(accountCreatedAt);
 
-      setName(data.name || "Mani");
+  const day = date.getDate();
 
-      setUsername(
-        data.username || "@moments.creator"
-      );
+  const suffix =
+    day >= 11 && day <= 13
+      ? "th"
+      : day % 10 === 1
+      ? "st"
+      : day % 10 === 2
+      ? "nd"
+      : day % 10 === 3
+      ? "rd"
+      : "th";
 
-      setBio(
-        data.bio ||
-          "Creating moments that make a difference. 🚀"
-      );
+  const formattedDate = date.toLocaleDateString("en-US", {
+    month: "short",
+    year: "numeric",
+  });
 
-      setLocation(
-        data.location || "Kakinada, India"
-      );
-
-      setProfileImage(
-        data.photoURL || null
-      );
-
-      setCoverImage(
-        data.coverURL ||
-          "https://images.unsplash.com/photo-1551632811-561732d1e306?auto=format&fit=crop&w=1200&q=80"
-      );
-
-      // ================= PROFILE STATUS =================
-
-      const followers =
-        Array.isArray(data.followers)
-          ? data.followers.length
-          : 0;
-
-      const following =
-        Array.isArray(data.following)
-          ? data.following.length
-          : 0;
-
-      setFollowersCount(followers);
-      setFollowingCount(following);
-
-      // ================= INITIATIVES COUNT =================
-
-const currentUser = auth.currentUser;
-
-if (currentUser) {
-  const initiativeQuery = query(
-    collection(db, "initiatives"),
-    where("userId", "==", currentUser.uid)
-  );
-
-  const initiativeSnapshot = await getDocs(initiativeQuery);
-
-  setInitiativeCount(initiativeSnapshot.size);
-
-  const initiativePeopleHelpedTotal = initiativeSnapshot.docs.reduce(
-  (total, initiativeDoc) => {
-    const data = initiativeDoc.data();
-    return total + (Number(data.peopleHelped) || 0);
-  },
-  0
-);
-
-setInitiativePeopleHelpedCount(initiativePeopleHelpedTotal);
-
-  console.log(
-    "MY INITIATIVES:",
-    initiativeSnapshot.size
-  );
-
-  // Count completed initiatives created by the current user
-const completedCount = initiativeSnapshot.docs.filter((initiativeDoc) => {
-  const data = initiativeDoc.data();
-
-  return (
-    data.ongoing === false ||
-    data.status?.toLowerCase() === "completed"
-  );
-}).length;
-
-setCompletedInitiativeCount(completedCount);
-
-// Count initiatives joined by the current user
-const allInitiativesSnapshot = await getDocs(
-  collection(db, "initiatives")
-);
-
-let joinedCount = 0;
-
-for (const initiativeDoc of allInitiativesSnapshot.docs) {
-  const participantRef = doc(
-    db,
-    "initiatives",
-    initiativeDoc.id,
-    "participants",
-    currentUser.uid
-  );
-
-  const participantSnapshot = await getDoc(participantRef);
-
-  if (participantSnapshot.exists()) {
-    joinedCount++;
-  }
+  setJoinedDate(`${day}${suffix} ${formattedDate}`);
+} else {
+  setJoinedDate("");
 }
 
-setJoinedInitiativeCount(joinedCount);
 
-console.log("COMPLETED INITIATIVES:", completedCount);
-console.log("JOINED INITIATIVES:", joinedCount);
-
-}
-
-      console.log(
-        "FOLLOWERS:",
-        followers
-      );
-
-      console.log(
-        "FOLLOWING:",
-        following
-      );
-    }
-  } catch (error) {
-    console.log(
-      "Load profile error:",
-      error
+    // Public profile information
+    setName(publicData.name || "Mani");
+    setUsername(publicData.username || "@moments.creator");
+    setBio(
+      publicData.bio ||
+      "Creating moments that make a difference. 🚀"
     );
+    setLocation(publicData.location || "Kakinada, India");
+    setProfileImage(publicData.photoURL || null);
+
+    setCoverImage(
+      publicData.coverURL ||
+      "https://images.unsplash.com/photo-1551632811-561732d1e306?auto=format&fit=crop&w=1200&q=80"
+    );
+
+    // Load follow counts from followRelationships
+
+const followersQuery = query(
+  collection(db, "followRelationships"),
+  where("recipientId", "==", currentUser.uid),
+  where("status", "==", "accepted")
+);
+
+const followingQuery = query(
+  collection(db, "followRelationships"),
+  where("requesterId", "==", currentUser.uid),
+  where("status", "==", "accepted")
+);
+
+const [followersSnapshot, followingSnapshot] =
+  await Promise.all([
+    getDocs(followersQuery),
+    getDocs(followingQuery),
+  ]);
+
+setFollowersCount(followersSnapshot.size);
+setFollowingCount(followingSnapshot.size);
+
+console.log("FOLLOWERS:", followersSnapshot.size);
+console.log("FOLLOWING:", followingSnapshot.size);
+
+    // Initiatives created by current user
+    const initiativeQuery = query(
+      collection(db, "initiatives"),
+      where("userId", "==", currentUser.uid)
+    );
+
+    const initiativeSnapshot = await getDocs(initiativeQuery);
+
+    setInitiativeCount(initiativeSnapshot.size);
+
+    const initiativePeopleHelpedTotal =
+      initiativeSnapshot.docs.reduce((total, initiativeDoc) => {
+        const initiativeData = initiativeDoc.data();
+        return total + (Number(initiativeData.peopleHelped) || 0);
+      }, 0);
+
+    setInitiativePeopleHelpedCount(
+      initiativePeopleHelpedTotal
+    );
+
+    // Completed initiatives
+    const completedCount = initiativeSnapshot.docs.filter(
+      (initiativeDoc) => {
+        const initiativeData = initiativeDoc.data();
+
+        return (
+          initiativeData.ongoing === false ||
+          initiativeData.status?.toLowerCase() === "completed"
+        );
+      }
+    ).length;
+
+    setCompletedInitiativeCount(completedCount);
+
+    // Initiatives joined by current user
+    const allInitiativesSnapshot = await getDocs(
+      collection(db, "initiatives")
+    );
+
+    let joinedCount = 0;
+
+    for (const initiativeDoc of allInitiativesSnapshot.docs) {
+      const participantRef = doc(
+        db,
+        "initiatives",
+        initiativeDoc.id,
+        "participants",
+        currentUser.uid
+      );
+
+      const participantSnapshot = await getDoc(participantRef);
+
+      if (participantSnapshot.exists()) {
+        joinedCount++;
+      }
+    }
+
+    setJoinedInitiativeCount(joinedCount);
+
+    console.log("FOLLOWERS:", followers);
+    console.log("FOLLOWING:", following);
+    console.log("MY INITIATIVES:", initiativeSnapshot.size);
+    console.log("COMPLETED INITIATIVES:", completedCount);
+    console.log("JOINED INITIATIVES:", joinedCount);
+
+  } catch (error) {
+    console.log("Load profile error:", error);
   }
 };
 
@@ -365,12 +406,12 @@ const uploadToCloudinary = async (imageUri) => {
       setCoverImage(imageUrl);
 
       await setDoc(
-        doc(db, "users", auth.currentUser.uid),
-        {
-          coverURL: imageUrl,
-        },
-        { merge: true }
-      );
+  doc(db, "publicProfiles", auth.currentUser.uid),
+  {
+    coverURL: imageUrl,
+  },
+  { merge: true }
+);
 
       Alert.alert(
         "Success",
@@ -415,9 +456,9 @@ const uploadToCloudinary = async (imageUri) => {
 
       await setDoc(
         doc(
-          db,
-          "users",
-          auth.currentUser.uid
+  db,
+  "publicProfiles",
+  auth.currentUser.uid
         ),
         {
           name,
@@ -802,7 +843,7 @@ const loadMyImpact = async () => {
                   styles.locationText
                 }
               >
-                Joined Jan 2024
+                {joinedDate ? `Joined ${joinedDate}` : "Joining date unavailable"}
               </Text>
             </View>
           </View>
@@ -1294,17 +1335,14 @@ const loadMyImpact = async () => {
             style={styles.menuDivider}
           />
 
-          <MenuItem
-            icon="lock-closed-outline"
-            title="Privacy & Security"
-            subtitle="Keep your account safe"
-            onPress={() =>
-              Alert.alert(
-                "Privacy & Security",
-                "Coming soon!"
-              )
-            }
-          />
+          
+         <MenuItem
+         icon="lock-closed-outline"
+         title="Privacy & Security"
+         subtitle="Manage your account privacy"
+         onPress={openPrivacySettings}
+         />
+
 
           <View
             style={styles.menuDivider}

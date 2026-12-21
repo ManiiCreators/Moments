@@ -169,7 +169,7 @@ export default function CreatePost({ navigation }) {
 
       // Get user profile
       const userDoc = await getDoc(
-        doc(db, "users", user.uid)
+        doc(db, "publicProfiles", user.uid)
       );
 
       if (!userDoc.exists()) {
@@ -179,6 +179,17 @@ export default function CreatePost({ navigation }) {
       }
 
       const userData = userDoc.data();
+
+      // Get account privacy setting
+const privateUserDoc = await getDoc(
+  doc(db, "publicProfiles", user.uid)
+);
+
+if (!privateUserDoc.exists()) {
+  throw new Error("Account settings not found.");
+}
+
+const isPrivate = privateUserDoc.data().isPrivate === true;
 
       // Upload image
       const uploadedImage = imageUrl
@@ -200,6 +211,9 @@ export default function CreatePost({ navigation }) {
           caption: caption.trim(),
 
           imageUrl: uploadedImage,
+
+          // Respect the account's privacy setting.
+          visibility: isPrivate ? "followers" : "public",
 
           createdAt: Timestamp.now(),
 

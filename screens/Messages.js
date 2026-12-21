@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
 import {
   View,
   Text,
@@ -19,47 +20,53 @@ import {
 export default function Messages({ navigation }) {
   const [chats, setChats] = useState([]);
 
+
 useEffect(() => {
-  if (!auth.currentUser) return;
+  let unsubscribeChats = () => {};
 
-  const q = query(
-    collection(db, "chats"),
-    where(
-      "participants",
-      "array-contains",
-      auth.currentUser.uid
-    )
-  );
+  const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+    unsubscribeChats();
 
- const unsubscribe = onSnapshot(q, (snapshot) => {
-  const chatList = snapshot.docs
-    .map((chatDoc) => ({
-      id: chatDoc.id,
-      ...chatDoc.data(),
-    }))
-    .filter((item) => {
-      const otherUserId = item.participants.find(
-  (participantId) =>
-    participantId !== auth.currentUser.uid
-);
+    if (!user) {
+      setChats([]);
+      return;
+    }
 
-console.log(
-  "OPENING CHAT:",
-  item.id,
-  "OTHER USER:",
-  otherUserId
-);
+    const q = query(
+      collection(db, "chats"),
+      where("participants", "array-contains", user.uid)
+    );
 
-      return !!otherUserId;
-    });
+    unsubscribeChats = onSnapshot(
+      q,
+      (snapshot) => {
+        const chatList = snapshot.docs
+          .map((chatDoc) => ({
+            id: chatDoc.id,
+            ...chatDoc.data(),
+          }))
+          .filter((item) => {
+            return (
+              Array.isArray(item.participants) &&
+              item.participants.length === 2 &&
+              item.participants.includes(user.uid)
+            );
+          });
 
-  console.log("CHAT LIST:", chatList);
+        setChats(chatList);
+      },
+      (error) => {
+        console.error("Chat loading error:", error.code);
+      }
+    );
+  });
 
-  setChats(chatList);
-});
-
-  return unsubscribe;
+  return () => {
+    unsubscribeAuth();
+    unsubscribeChats();
+  };
 }, []);
+
 
   return (
     <View style={{ flex: 1, padding: 20 }}>
@@ -67,16 +74,15 @@ console.log(
         data={chats}
         keyExtractor={(item) => item.id}
        renderItem={({ item }) => {
-  const otherUserId = item.participants?.find(
-  (id) => id !== auth.currentUser.uid
+ const currentUserId = auth.currentUser?.uid;
+
+const otherUserId = item.participants?.find(
+  (id) => id !== currentUserId
 );
 
-console.log(
-  "OPENING CHAT:",
-  item.id,
-  "OTHER USER:",
-  otherUserId
-);
+if (!currentUserId || !otherUserId) {
+  return null;
+}
 
 const chatUser = {
   uid: otherUserId,

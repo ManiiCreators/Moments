@@ -6,6 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   Image,
+  Alert,
 } from "react-native";
 
 import {
@@ -17,6 +18,8 @@ import {
   doc,
   updateDoc,
   getDoc,
+  runTransaction,
+  serverTimestamp,
 } from "firebase/firestore";
 
 
@@ -27,67 +30,170 @@ export default function Notifications({ navigation }) {
     
 const [notifications, setNotifications] = useState([]);
 
-  useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-      if (!user) {
-        setNotifications([]);
-        return;
+ useEffect(() => {
+  let unsubscribeNotifications = null;
+
+  const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+    // Clean up previous notification listener
+    if (unsubscribeNotifications) {
+      unsubscribeNotifications();
+      unsubscribeNotifications = null;
+    }
+
+    if (!user) {
+      setNotifications([]);
+      return;
+    }
+
+    console.log("Logged-in user UID:", user.uid);
+
+    const q = query(
+      collection(db, "Notification"),
+      where("userId", "==", user.uid),
+      orderBy("createdAt", "desc")
+    );
+
+    unsubscribeNotifications = onSnapshot(
+      q,
+      (snapshot) => {
+        console.log("Notifications found:", snapshot.size);
+
+        const data = snapshot.docs.map((notificationDoc) => ({
+          id: notificationDoc.id,
+          ...notificationDoc.data(),
+        }));
+
+        setNotifications(data);
+      },
+      (error) => {
+        console.log("Notification error:", error);
+      }
+    );
+  });
+
+  return () => {
+    unsubscribeAuth();
+
+    if (unsubscribeNotifications) {
+      unsubscribeNotifications();
+    }
+  };
+}, []);
+
+
+
+const handleFollowRequest = async (item, decision) => {
+  try {
+    const currentUser = auth.currentUser;
+
+    if (!currentUser || currentUser.uid !== item.userId) {
+      Alert.alert("Error", "You are not authorized to manage this request.");
+      return;
+    }
+
+    if (!["accepted", "rejected"].includes(decision)) {
+      throw new Error("Invalid decision.");
+    }
+
+    const relationshipId = `${item.senderId}_${item.userId}`;
+
+    const relationshipRef = doc(
+      db,
+      "followRelationships",
+      relationshipId
+    );
+
+    await runTransaction(db, async (transaction) => {
+      const relationshipSnap = await transaction.get(relationshipRef);
+
+      if (!relationshipSnap.exists()) {
+        throw new Error("Follow request no longer exists.");
       }
 
-      console.log("Logged-in user UID:", user.uid);
+      const relationship = relationshipSnap.data();
 
-      const q = query(
-        collection(db, "Notification"),
-        where("userId", "==", user.uid),
-        orderBy("createdAt", "desc")
-      );
+      if (
+        relationship.requesterId !== item.senderId ||
+        relationship.recipientId !== item.userId ||
+        relationship.status !== "pending"
+      ) {
+        throw new Error("This request is no longer pending.");
+      }
 
-      const unsubscribeNotifications = onSnapshot(
-        q,
-        (snapshot) => {
-          console.log("Notifications found:", snapshot.size);
-
-       const data = snapshot.docs.map((notificationDoc) => ({
-     id: notificationDoc.id,
-      ...notificationDoc.data(),
-     }));
-
-     setNotifications(data);
-        },
-        (error) => {
-          console.log("Notification error:", error);
-        }
-      );
-
-      return unsubscribeNotifications;
+      transaction.update(relationshipRef, {
+        status: decision,
+        updatedAt: serverTimestamp(),
+      });
     });
 
-    return unsubscribeAuth;
-  }, []);
+    console.log("STEP 1: Relationship updated successfully");
+
+    await updateDoc(
+      doc(db, "Notification", item.id),
+      { isRead: true }
+    );
+
+    console.log("STEP 2: Notification marked as read");
+
+    Alert.alert(
+      "Success",
+      decision === "accepted"
+        ? "Follow request accepted!"
+        : "Follow request rejected."
+    );
+
+  } catch (error) {
+    console.log("Follow request error:", error);
+    Alert.alert(
+      "Request failed",
+      error.message || "Unable to process request."
+    );
+  }
+};
+
+
 
   const renderNotification = ({ item }) => {
   const isComment = item.type === "comment";
   const isLike = item.type === "like";
   const isStoryReply = item.type === "storyReply";
-  const isFollow = item.type === "follow";
+  const isFollow =
+  item.type === "follow" ||
+  item.type === "followRequest";
   console.log("FOLLOW PHOTO URL:", item.senderPhotoURL);
 
-    return (
-      <TouchableOpacity
+  return (
+  <View
   style={[
     styles.notification,
     item.isRead === false && styles.unread,
+    item.type === "followRequest" && {
+      flexDirection: "column",
+    },
   ]}
-  activeOpacity={0.7}
-  onPress={async () => {
-  try {
+>
+    <TouchableOpacity
+      style={{ flex: 1, flexDirection: "row" }}
+      activeOpacity={0.7}
+      onPress={async () => {
+        try {
+          if (item.type === "followRequest") {
+  return;
+}
     if (!item.isRead) {
-      await updateDoc(
-        doc(db, "Notification", item.id),
-        {
-          isRead: true,
-        }
-      );
+     console.log("CURRENT UID:", auth.currentUser?.uid);
+console.log("NOTIFICATION USER ID:", item.userId);
+console.log("NOTIFICATION ID:", item.id);
+console.log("NOTIFICATION READ STATUS:", item.isRead);
+
+console.log("STEP 2: Updating notification");
+
+await updateDoc(
+  doc(db, "Notification", item.id),
+  { isRead: true }
+);
+
+console.log("STEP 3: Notification updated successfully");
     }
 
     if (item.type === "storyReply") {
@@ -185,8 +291,47 @@ const [notifications, setNotifications] = useState([]);
           <Text style={styles.time}>
             {item.isRead === false ? "New" : "Notification"}
           </Text>
-        </View>
+
+
+            </View>
       </TouchableOpacity>
+
+     {item.type === "followRequest" &&
+  item.isRead === false && (
+  <View style={{ flexDirection: "row", marginTop: 12 }}>
+    <TouchableOpacity
+      onPress={() => handleFollowRequest(item, "accepted")}
+      style={{
+        backgroundColor: "#23845B",
+        paddingVertical: 9,
+        paddingHorizontal: 18,
+        borderRadius: 8,
+        marginRight: 10,
+      }}
+    >
+      <Text style={{ color: "#fff", fontWeight: "bold" }}>
+        Accept
+      </Text>
+    </TouchableOpacity>
+
+    <TouchableOpacity
+      onPress={() => handleFollowRequest(item, "rejected")}
+      style={{
+        backgroundColor: "#DC3545",
+        paddingVertical: 9,
+        paddingHorizontal: 18,
+        borderRadius: 8,
+      }}
+    >
+      <Text style={{ color: "#fff", fontWeight: "bold" }}>
+        Reject
+      </Text>
+    </TouchableOpacity>
+  </View>
+)}
+
+
+    </View>
     );
   };
 

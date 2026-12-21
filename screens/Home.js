@@ -295,9 +295,10 @@ useScrollToTop(scrollViewRef);
             <Text style={styles.sectionTitle}>Around You</Text>
           </View>
 
-          <TouchableOpacity>
-            <Text style={styles.seeAll}>See All ›</Text>
-          </TouchableOpacity>
+          <TouchableOpacity
+  onPress={() => navigation.navigate("AroundYou")}>
+  <Text style={styles.seeAll}>See All ›</Text>
+  </TouchableOpacity>
         </View>
 
         <ScrollView

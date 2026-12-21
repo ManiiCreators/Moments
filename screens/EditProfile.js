@@ -12,7 +12,15 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 import { auth, db } from "../firebase";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import {
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  writeBatch,
+  serverTimestamp,
+  runTransaction,
+} from "firebase/firestore";
 
 export default function EditProfile({ navigation }) {
   const [loading, setLoading] = useState(false);
@@ -26,84 +34,194 @@ export default function EditProfile({ navigation }) {
     loadProfile();
   }, []);
 
-  const loadProfile = async () => {
-    try {
-      if (!auth.currentUser) return;
+  
+const loadProfile = async () => {
+  try {
+    if (!auth.currentUser) return;
 
-      const docRef = doc(
-        db,
-        "users",
-        auth.currentUser.uid
-      );
+    const uid = auth.currentUser.uid;
 
-      const docSnap = await getDoc(docRef);
+    // First read the new public profile document.
+    const publicRef = doc(db, "publicProfiles", uid);
+    const publicSnap = await getDoc(publicRef);
 
-      if (docSnap.exists()) {
-        const data = docSnap.data();
+    let data;
 
-        setName(data.name || "");
-        setUsername(data.username || "");
-        setBio(data.bio || "");
-        setLocation(data.location || "");
+    if (publicSnap.exists()) {
+      data = publicSnap.data();
+    } else {
+      // Temporary fallback for older accounts.
+      const legacyRef = doc(db, "users", uid);
+      const legacySnap = await getDoc(legacyRef);
+
+      if (!legacySnap.exists()) return;
+
+      data = legacySnap.data();
+    }
+
+    setName(data.name || "");
+    setUsername(data.username || "");
+    setBio(data.bio || "");
+    setLocation(data.location || "");
+  } catch (error) {
+    console.log("Load profile error:", error);
+    Alert.alert(
+      "Error",
+      "Unable to load profile details."
+    );
+  }
+};
+
+ 
+const normalizeCity = (city) => {
+  return (city || "")
+    .trim()
+    .toLowerCase()
+    .replace(/,\s*india$/i, "")
+    .trim();
+};
+
+const getCityGroupKey = (city) => {
+  const cityKey = normalizeCity(city);
+
+  const cityGroups = {
+    kakinada: ["kakinada", "sarpavaram"],
+  };
+
+  const matchedGroup = Object.entries(cityGroups).find(
+    ([groupKey, cityKeys]) =>
+      groupKey === cityKey || cityKeys.includes(cityKey)
+  );
+
+  return matchedGroup ? matchedGroup[0] : cityKey;
+};
+
+
+  
+
+const saveProfile = async () => {
+  if (!auth.currentUser) {
+    Alert.alert("Error", "Please login again.");
+    return;
+  }
+
+  const uid = auth.currentUser.uid;
+  const cleanName = name.trim();
+  const normalizedUsername = username.trim().replace(/^@/, "").toLowerCase();
+
+  if (!cleanName) {
+    Alert.alert("Validation", "Name is required.");
+    return;
+  }
+
+  if (!/^[a-z0-9_.]{3,30}$/.test(normalizedUsername)) {
+    Alert.alert(
+      "Invalid Username",
+      "Username must be 3–30 characters and contain only letters, numbers, dots, or underscores."
+    );
+    return;
+  }
+
+  setLoading(true);
+
+  try {
+    const profileRef = doc(db, "publicProfiles", uid);
+    const legacyRef = doc(db, "users", uid);
+    const newLookupRef = doc(db, "usernameLookup", normalizedUsername);
+
+    await runTransaction(db, async (transaction) => {
+      // Read all required documents before writing.
+      const profileSnap = await transaction.get(profileRef);
+      const legacySnap = profileSnap.exists()
+        ? null
+        : await transaction.get(legacyRef);
+
+      const oldProfile = profileSnap.exists()
+        ? profileSnap.data()
+        : legacySnap?.exists()
+          ? legacySnap.data()
+          : {};
+
+      const oldUsername = (oldProfile.username || "")
+        .trim()
+        .replace(/^@/, "")
+        .toLowerCase();
+
+      const newLookupSnap = await transaction.get(newLookupRef);
+
+      let oldLookupRef = null;
+      let oldLookupSnap = null;
+
+      if (oldUsername && oldUsername !== normalizedUsername) {
+        oldLookupRef = doc(db, "usernameLookup", oldUsername);
+        oldLookupSnap = await transaction.get(oldLookupRef);
       }
-    } catch (error) {
-      console.log(error);
-      Alert.alert(
-        "Error",
-        "Unable to load profile details."
-      );
+
+      // Reject a username owned by another account.
+      if (
+        newLookupSnap.exists() &&
+        newLookupSnap.data().uid !== uid
+      ) {
+        throw new Error("USERNAME_TAKEN");
+      }
+
+      const profileData = {
+        uid,
+        name: cleanName,
+        username: normalizedUsername,
+        bio: bio.trim(),
+        location: location.trim(),
+        cityKey: normalizeCity(location),
+        cityGroupKey: getCityGroupKey(location),
+        photoURL: oldProfile.photoURL || "",
+        coverURL: oldProfile.coverURL || "",
+        isPrivate: oldProfile.isPrivate === true,
+      };
+
+      if (profileSnap.exists()) {
+        transaction.set(profileRef, profileData, { merge: true });
+      } else {
+        transaction.set(profileRef, {
+          ...profileData,
+          createdAt: oldProfile.createdAt || serverTimestamp(),
+        });
+      }
+
+      // Create the new mapping only if it does not already belong to this user.
+      if (!newLookupSnap.exists()) {
+        transaction.set(newLookupRef, {
+          uid,
+          username: normalizedUsername,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      // Remove the old mapping only when it belongs to this user.
+      if (
+        oldLookupSnap?.exists() &&
+        oldLookupSnap.data().uid === uid
+      ) {
+        transaction.delete(oldLookupRef);
+      }
+    });
+
+    Alert.alert("Success", "Profile updated successfully.");
+    navigation.goBack();
+
+  } catch (error) {
+    console.error("Profile update error:", error);
+
+    if (error.message === "USERNAME_TAKEN") {
+      Alert.alert("Username unavailable", "Please choose another username.");
+    } else {
+      Alert.alert("Error", "Could not update your profile. Please try again.");
     }
-  };
+  } finally {
+    setLoading(false);
+  }
+};
 
-  const saveProfile = async () => {
-    if (!name.trim()) {
-      Alert.alert(
-        "Name Required",
-        "Please enter your name."
-      );
-      return;
-    }
 
-    setLoading(true);
-
-    try {
-      await setDoc(
-        doc(
-          db,
-          "users",
-          auth.currentUser.uid
-        ),
-        {
-          name: name.trim(),
-          username: username.trim(),
-          bio: bio.trim(),
-          location: location.trim(),
-        },
-        { merge: true }
-      );
-
-      Alert.alert(
-        "Success 🎉",
-        "Profile updated successfully!",
-        [
-          {
-            text: "OK",
-            onPress: () =>
-              navigation.goBack(),
-          },
-        ]
-      );
-    } catch (error) {
-      console.log(error);
-
-      Alert.alert(
-        "Error",
-        error.message
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <View style={styles.container}>
@@ -221,7 +339,7 @@ export default function EditProfile({ navigation }) {
             style={styles.input}
             value={location}
             onChangeText={setLocation}
-            placeholder="Your location"
+            placeholder="Enter your city (e.g. Kakinada)"
             placeholderTextColor="#94A3B8"
           />
         </View>

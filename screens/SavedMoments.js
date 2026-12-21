@@ -30,98 +30,106 @@ export default function SavedMoments({ navigation }) {
     loadSavedItems();
   }, []);
 
-  const loadSavedItems = async () => {
-    try {
-      setLoading(true);
+  
+const loadSavedItems = async () => {
+  try {
+    setLoading(true);
 
-      const currentUser = auth.currentUser;
+    const currentUser = auth.currentUser;
 
-      if (!currentUser) {
-        setSavedPosts([]);
-        setSavedImpacts([]);
-        return;
+    if (!currentUser) {
+      setSavedPosts([]);
+      setSavedImpacts([]);
+      return;
+    }
+
+    // 1. Read only this user's private saved references.
+    const savedRefsSnapshot = await getDocs(
+      collection(
+        db,
+        "users",
+        currentUser.uid,
+        "savedPosts"
+      )
+    );
+
+    const posts = [];
+
+    // 2. Retrieve each referenced Moment.
+    for (const savedRefDoc of savedRefsSnapshot.docs) {
+      const postId = savedRefDoc.data().postId;
+
+      if (!postId || postId !== savedRefDoc.id) {
+        continue;
       }
 
-      // Load saved Moments (existing functionality)
-      const postsSnapshot = await getDocs(
-        collection(db, "posts")
-      );
-
-      const posts = [];
-
-      for (const postDoc of postsSnapshot.docs) {
-        const postData = postDoc.data();
-        const savedBy = postData.savedBy || [];
-
-        if (savedBy.includes(currentUser.uid)) {
-          let userName = "Unknown User";
-          let userPhoto = null;
-
-          if (postData.userId) {
-            const userSnap = await getDoc(
-              doc(db, "users", postData.userId)
-            );
-
-            if (userSnap.exists()) {
-              const userData = userSnap.data();
-              userName = userData.name || "Unknown User";
-              userPhoto = userData.photoURL || null;
-            }
-          }
-
-          posts.push({
-            id: postDoc.id,
-            ...postData,
-            userName,
-            userPhoto,
-            itemType: "moment",
-          });
-        }
-      }
-
-      setSavedPosts(posts);
-
-      // Load saved Impacts from each Impact's saves subcollection
-      const impactsSnapshot = await getDocs(
-        collection(db, "impacts")
-      );
-
-      const impacts = [];
-
-      for (const impactDoc of impactsSnapshot.docs) {
-        const saveRef = doc(
-          db,
-          "impacts",
-          impactDoc.id,
-          "saves",
-          currentUser.uid
+      try {
+        const postSnap = await getDoc(
+          doc(db, "posts", postId)
         );
 
-        const saveSnap = await getDoc(saveRef);
-
-        // A save document exists for this user
-        if (saveSnap.exists()) {
-          const impactData = impactDoc.data();
-
-          impacts.push({
-            id: impactDoc.id,
-            ...impactData,
-            itemType: "impact",
-          });
+        if (!postSnap.exists()) {
+          continue;
         }
-      }
 
-      setSavedImpacts(impacts);
-    } catch (error) {
-      console.log("LOAD SAVED ITEMS ERROR:", error);
-      Alert.alert(
-        "Unable to load saved items",
-        error.message || "Please try again."
-      );
-    } finally {
-      setLoading(false);
+        const postData = postSnap.data();
+
+        posts.push({
+          id: postSnap.id,
+          ...postData,
+          userName: postData.userName || "Unknown User",
+          userPhoto: postData.userPhoto || null,
+          itemType: "moment",
+        });
+      } catch (postError) {
+        // Skip posts that are no longer accessible.
+        console.log("SAVED MOMENT UNAVAILABLE:", postId);
+      }
     }
-  };
+
+    setSavedPosts(posts);
+
+    // 3. Keep the existing saved Impacts functionality.
+    const impactsSnapshot = await getDocs(
+      collection(db, "impacts")
+    );
+
+    const impacts = [];
+
+    for (const impactDoc of impactsSnapshot.docs) {
+      const saveRef = doc(
+        db,
+        "impacts",
+        impactDoc.id,
+        "saves",
+        currentUser.uid
+      );
+
+      const saveSnap = await getDoc(saveRef);
+
+      if (saveSnap.exists()) {
+        impacts.push({
+          id: impactDoc.id,
+          ...impactDoc.data(),
+          itemType: "impact",
+        });
+      }
+    }
+
+    setSavedImpacts(impacts);
+
+  } catch (error) {
+    console.log("LOAD SAVED ITEMS ERROR:", error);
+
+    Alert.alert(
+      "Unable to load saved items",
+      error.message || "Please try again."
+    );
+  } finally {
+    setLoading(false);
+  }
+};
+
 
   const unsavePost = async (postId) => {
     try {

@@ -183,12 +183,18 @@ const handleTyping = async (text) => {
 // DELETE FOR ME
 const handleDeleteForMe = async (messageId) => {
   try {
-    await setDoc(
+    if (!currentUserId) {
+  throw new Error("User is not authenticated.");
+   }
+    await updateDoc(
       doc(db, "chats", chatId, "messages", messageId),
       {
         deletedFor: arrayUnion(currentUserId),
-      },
-      { merge: true }
+      }
+    );
+
+    setMessages((prevMessages) =>
+      prevMessages.filter((item) => item.id !== messageId)
     );
 
     console.log("Deleted for me successfully");
@@ -197,10 +203,14 @@ const handleDeleteForMe = async (messageId) => {
   }
 };
 
-
 // DELETE FOR EVERYONE
+
 const handleDeleteForEveryone = async (messageId) => {
   try {
+    if (!currentUserId) {
+      throw new Error("User is not authenticated.");
+    }
+
     await deleteDoc(
       doc(db, "chats", chatId, "messages", messageId)
     );

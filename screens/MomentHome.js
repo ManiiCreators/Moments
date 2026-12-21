@@ -17,6 +17,9 @@ import {
   Timestamp,
   arrayUnion,
   arrayRemove,
+  query,
+  writeBatch,
+  where,
 } from "firebase/firestore";
 
 export default function Home({ navigation, route }) {
@@ -44,59 +47,45 @@ useFocusEffect(
   }, [])
 );
 
+
+
 const loadReports = async () => {
   try {
     setError("");
 
-    const querySnapshot = await getDocs(collection(db, "posts"));
+    const currentUser = auth.currentUser;
 
-    const data = await Promise.all(
-      querySnapshot.docs.map(async (postDoc) => {
-        const postData = postDoc.data();
+    if (!currentUser) {
+      throw new Error("Please log in first.");
+    }
 
-        let userName = "Unknown User";
-        let userPhoto = null;
-
-        if (postData.userId) {
-          const userSnapshot = await getDoc(
-            doc(db, "users", postData.userId)
-          );
-
-          if (userSnapshot.exists()) {
-            const userData = userSnapshot.data();
-
-            userName = userData.name || "Unknown User";
-            userPhoto = userData.photoURL || null;
-          }
-        }
-       
-      console.log(
-  "POST OWNER:",
-  postData.userId,
-  "CURRENT USER:",
-  auth.currentUser?.uid
-);
-        return {
-          id: postDoc.id,
-          ...postData,
-          userName,
-          userPhoto,
-        };
-      })
+    // Load only the signed-in user's Moments.
+    const ownPostsQuery = query(
+      collection(db, "posts"),
+      where("userId", "==", currentUser.uid)
     );
 
-    console.log("POSTS WITH USER INFO:", data);
+    const ownSnapshot = await getDocs(ownPostsQuery);
 
-    setReports(data);
+    const ownPosts = ownSnapshot.docs.map((postDoc) => ({
+      id: postDoc.id,
+      ...postDoc.data(),
+    }));
+
+    setReports(ownPosts);
+
+    console.log("OWN MOMENTS LOADED:", ownPosts.length);
+
   } catch (error) {
-  console.log("LOAD POSTS ERROR:", error);
-  setError("Unable to load Moments.");
-}
-finally {
-  setLoading(false);
-  setRefreshing(false);
-}
+    console.log("LOAD MOMENTS ERROR:", error);
+    setError("Unable to load your Moments.");
+  } finally {
+    setLoading(false);
+    setRefreshing(false);
+  }
 };
+
+
 
 const onRefresh = async () => {
   setRefreshing(true);
@@ -113,66 +102,124 @@ const onRefresh = async () => {
   }
 };
 
+
 const loadStories = async () => {
   try {
+    const currentUser = auth.currentUser;
 
-const querySnapshot = await getDocs(collection(db, "stories"));
+    if (!currentUser) {
+      throw new Error("Please log in first.");
+    }
 
-const now = Timestamp.now();
+    // 1. Load your own stories.
+    const ownStoriesQuery = query(
+      collection(db, "stories"),
+      where("uid", "==", currentUser.uid)
+    );
 
-const data = querySnapshot.docs.map((doc) => ({
-    id: doc.id,
-    ...doc.data(),
-  }))
- .filter((story) => {
-  if (!story.createdAt) {
-    return false;
-  }
+    // 2. Find users you follow with accepted relationships.
+    const followingQuery = query(
+      collection(db, "followRelationships"),
+      where("requesterId", "==", currentUser.uid),
+      where("status", "==", "accepted")
+    );
 
-  const hours =
-    (now.seconds - story.createdAt.seconds) / 3600;
+    const [ownSnapshot, followingSnapshot] = await Promise.all([
+      getDocs(ownStoriesQuery),
+      getDocs(followingQuery),
+    ]);
 
-  return hours < 24;
-});
-console.log(data);
-const groupedStories = [];
+    const followedUids = [
+      ...new Set(
+        followingSnapshot.docs
+          .map((relationship) => relationship.data().recipientId)
+          .filter((uid) => typeof uid === "string" && uid.length > 0)
+      ),
+    ];
 
-data.forEach((story) => {
- const existingUser = groupedStories.find(
-  (item) => item.uid === story.uid
-);
+    // 3. Load each followed user's stories separately.
+    // A blocked or otherwise unauthorized author must not stop
+    // the remaining stories from loading.
+    const followedSnapshots = await Promise.all(
+      followedUids.map(async (uid) => {
+        try {
+          const followedStoriesQuery = query(
+            collection(db, "stories"),
+            where("uid", "==", uid)
+          );
 
-  if (!existingUser) {
-    groupedStories.push({
-      ...story,
-      stories: [story],
+          return await getDocs(followedStoriesQuery);
+        } catch (error) {
+          console.log(
+            "Unable to load stories for followed user:",
+            uid,
+            error.code
+          );
+          return null;
+        }
+      })
+    );
+
+    // 4. Combine own and followed stories.
+    const allDocs = [
+      ...ownSnapshot.docs,
+      ...followedSnapshots.flatMap((snapshot) =>
+        snapshot ? snapshot.docs : []
+      ),
+    ];
+
+    // 5. Remove expired stories (24 hours).
+    const now = Timestamp.now().toMillis();
+
+    const data = allDocs
+      .map((storyDoc) => ({
+        id: storyDoc.id,
+        ...storyDoc.data(),
+      }))
+      .filter((story) => {
+        if (
+          !story.createdAt ||
+          typeof story.createdAt.toMillis !== "function"
+        ) {
+          return false;
+        }
+
+        const age = now - story.createdAt.toMillis();
+
+        return age >= 0 && age < 24 * 60 * 60 * 1000;
+      });
+
+    // 6. Group stories by user.
+    const groupedStories = [];
+
+    data.forEach((story) => {
+      const existingUser = groupedStories.find(
+        (item) => item.uid === story.uid
+      );
+
+      if (!existingUser) {
+        groupedStories.push({
+          ...story,
+          stories: [story],
+        });
+      } else {
+        existingUser.stories.push(story);
+      }
     });
-  } else {
-    existingUser.stories.push(story);
-  }
-});
-setStories(groupedStories);
 
-console.log("Before grouping:", data.length);
-console.log("After grouping:", groupedStories.length);
+    setStories(groupedStories);
 
-groupedStories.forEach((user) => {
-  console.log(
-    user.name,
-    "has",
-    user.stories.length,
-    "stories"
-  );
-});
-
-setStories(groupedStories);
-console.log("Grouped Stories:", JSON.stringify(groupedStories, null, 2));
-console.log("Stories:", data);
+    console.log("OWN STORIES:", ownSnapshot.size);
+    console.log("ACCEPTED FOLLOWING:", followedUids.length);
+    console.log("TOTAL ACTIVE STORIES:", data.length);
+    console.log("GROUPED STORY USERS:", groupedStories.length);
 
   } catch (error) {
-    console.log(error);
+    console.log("LOAD STORIES ERROR CODE:", error.code);
+    console.log("LOAD STORIES ERROR MESSAGE:", error.message);
   }
 };
+
 
 useEffect(() => {
   const postId = route?.params?.postId;
@@ -273,39 +320,86 @@ const deletePost = async (postId) => {
   }
 };
 
+
 const savePost = async (postId) => {
   try {
     const currentUser = auth.currentUser;
 
     if (!currentUser) {
-      alert("Please login first!");
+      Alert.alert("Login required", "Please log in first.");
+      return;
+    }
+
+    const post = reports.find((item) => item.id === postId);
+
+    if (!post) {
+      Alert.alert("Moment not found", "Please refresh and try again.");
       return;
     }
 
     const postRef = doc(db, "posts", postId);
-    const post = reports.find((item) => item.id === postId);
 
-    if (!post) return;
+    const savedRef = doc(
+      db,
+      "users",
+      currentUser.uid,
+      "savedPosts",
+      postId
+    );
 
-    const savedBy = post.savedBy || [];
-    const alreadySaved = savedBy.includes(currentUser.uid);
+    const alreadySaved = (post.savedBy || []).includes(
+      currentUser.uid
+    );
+
+    const batch = writeBatch(db);
 
     if (alreadySaved) {
-      await updateDoc(postRef, {
+      batch.update(postRef, {
         savedBy: arrayRemove(currentUser.uid),
       });
+
+      batch.delete(savedRef);
     } else {
-      await updateDoc(postRef, {
+      batch.update(postRef, {
         savedBy: arrayUnion(currentUser.uid),
+      });
+
+      batch.set(savedRef, {
+        postId: postId,
+        savedAt: Timestamp.now(),
       });
     }
 
-    loadReports();
+    await batch.commit();
+
+    setReports((previous) =>
+      previous.map((item) =>
+        item.id === postId
+          ? {
+              ...item,
+              savedBy: alreadySaved
+                ? (item.savedBy || []).filter(
+                    (uid) => uid !== currentUser.uid
+                  )
+                : [...(item.savedBy || []), currentUser.uid],
+            }
+          : item
+      )
+    );
+
+    Alert.alert(
+      alreadySaved ? "Moment unsaved" : "Moment saved",
+      alreadySaved
+        ? "Removed from your Saved Moments."
+        : "Added to your Saved Moments."
+    );
 
   } catch (error) {
     console.log("SAVE POST ERROR:", error);
+    Alert.alert("Unable to save Moment", error.message);
   }
 };
+
 
 return (
   <SafeAreaView style={styles.container}>

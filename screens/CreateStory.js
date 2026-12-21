@@ -28,83 +28,99 @@ const uploadingRef = useRef(false);
     }
   };
 
-  const uploadToCloudinary = async (imageUri) => {
+const uploadToCloudinary = async (imageUri) => {
+  const data = new FormData();
+  const file = new File(imageUri);
 
-    const data = new FormData();
+  data.append("file", file);
+  data.append("upload_preset", "moments_upload");
 
-    const file = new File(imageUri);
+  const response = await fetch(
+    "https://api.cloudinary.com/v1_1/kn56xivr/image/upload",
+    {
+      method: "POST",
+      body: data,
+    }
+  );
 
-    data.append("file", file);
+  const result = await response.json();
 
-    data.append("upload_preset", "moments_upload");
+  if (!response.ok || !result.secure_url) {
+    throw new Error(result.error?.message || "Image upload failed.");
+  }
 
-    const response = await fetch(
-      "https://api.cloudinary.com/v1_1/kn56xivr/image/upload",
-      {
-        method: "POST",
-        body: data,
-      }
-    );
-
-    const result = await response.json();
-    return result.secure_url;
-  };
+  return result.secure_url;
+};
 
   const postStory = async () => {
-  if (uploadingRef.current) {
+  if (uploadingRef.current) return;
+
+  if (!image) {
+    alert("Please select an image.");
     return;
   }
 
   uploadingRef.current = true;
   setUploading(true);
 
-  if (!image) {
+  try {
+    // 1. Verify authentication
+    const currentUser = auth.currentUser;
+
+    if (!currentUser) {
+      throw new Error("Please log in to upload a story.");
+    }
+
+    // 2. Read public profile and privacy settings
+    const profileRef = doc(
+      db,
+      "publicProfiles",
+      currentUser.uid
+    );
+
+    const profileSnap = await getDoc(profileRef);
+
+    if (!profileSnap.exists()) {
+      throw new Error("Your profile could not be found.");
+    }
+
+    const userData = profileSnap.data();
+
+    if (typeof userData.isPrivate !== "boolean") {
+      throw new Error("Account privacy settings are unavailable.");
+    }
+
+    // 3. Upload image
+    const imageUrl = await uploadToCloudinary(image);
+
+    // 4. Save story with correct visibility
+    const isPrivate = userData.isPrivate;
+
+    await addDoc(collection(db, "stories"), {
+      imageUrl,
+      uid: currentUser.uid,
+      name: userData.name || "",
+      photoURL: userData.photoURL || "",
+      visibility: isPrivate ? "followers" : "public",
+      createdAt: Timestamp.now(),
+    });
+
+    alert("Story uploaded!");
+
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.navigate("Home");
+    }
+
+  } catch (error) {
+    console.log("Story upload error:", error);
+    alert(error.message || "Unable to upload story.");
+  } finally {
     uploadingRef.current = false;
     setUploading(false);
-    alert("Please select an image");
-    return;
   }
-
-  try {
-      const imageUrl = await uploadToCloudinary(image);
-
-      console.log("Saving story...");
-
-console.log("Checking user document...");
-
-const userDoc = await getDoc(
-  doc(db, "users", auth.currentUser.uid)
-);
-
-console.log("User document read successfully.");
-
-const userData = userDoc.data();
-
-console.log("Creating story document...");
-
-await addDoc(collection(db, "stories"), {
-     imageUrl: imageUrl,
-      uid: auth.currentUser.uid,
-      name: userData.name,
-      photoURL: userData.photoURL,
-     createdAt: Timestamp.now(),
-     })
-      console.log("Story saved!");
-      alert("Story uploaded!");
-      if (navigation.canGoBack()) {
-     navigation.goBack();
-     } 
-     else {
-     navigation.navigate("Home");
-    }
-    } catch (error) {
-  console.log(error);
-  alert(error.message);
-} finally {
-  uploadingRef.current = false;
-  setUploading(false);
-}
-  };
+};
 
   return (
     <View style={styles.container}>

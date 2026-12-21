@@ -6,11 +6,9 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-
     "ios": {
       "supportsTablet": true
     },
-
     "android": {
       "package": "com.manikanta.moments",
       "adaptiveIcon": {
@@ -18,9 +16,9 @@
         "backgroundColor": "#ffffff"
       }
     },
-
     "plugins": [
-      "expo-font"
+      "expo-font",
+      "expo-status-bar"
     ]
   }
 }

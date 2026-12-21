@@ -12,63 +12,84 @@ import {
 
 import { SafeAreaView } from "react-native-safe-area-context";
 import { db, auth } from "../firebase";
-import { doc, getDoc } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+} from "firebase/firestore";
 import Ionicons from "@expo/vector-icons/Ionicons";
 
 export default function Followers({ route, navigation }) {
-const user = route?.params?.user || {
-  id: auth.currentUser?.uid,
-};
+const routeUser = route?.params?.user;
 
+const userId =
+  routeUser?.id ||
+  routeUser?.uid ||
+  auth.currentUser?.uid;
+  const [error, setError] = useState("");
   const [followers, setFollowers] = useState([]);
   const [loading, setLoading] = useState(true);
 
  useEffect(() => {
-  if (user?.id) {
+  if (userId) {
     loadFollowers();
   } else {
     setFollowers([]);
     setLoading(false);
   }
-}, [user?.id]);
+}, [userId]);
 
   const loadFollowers = async () => {
-    try {
-      const userRef = doc(db, "users", user.id);
-      const userSnap = await getDoc(userRef);
+  setLoading(true);
+  setError("");
 
-      if (!userSnap.exists()) {
-        setFollowers([]);
-        return;
-      }
+  try {
+    const currentUid = auth.currentUser?.uid;
 
-      const userData = userSnap.data();
-      const followerIds = userData.followers || [];
-
-      const followerUsers = await Promise.all(
-        followerIds.map(async (uid) => {
-          const followerRef = doc(db, "users", uid);
-          const followerSnap = await getDoc(followerRef);
-
-          if (followerSnap.exists()) {
-            return {
-              id: uid,
-              ...followerSnap.data(),
-            };
-          }
-
-          return null;
-        })
-      );
-
-      setFollowers(followerUsers.filter(Boolean));
-    } catch (error) {
-      console.log("Error loading followers:", error);
-    } finally {
-      setLoading(false);
+    if (!currentUid || currentUid !== userId) {
+      setFollowers([]);
+      setError("You can view your own followers list for now.");
+      return;
     }
-  };
 
+    const relationshipsQuery = query(
+      collection(db, "followRelationships"),
+      where("recipientId", "==", userId),
+      where("status", "==", "accepted")
+    );
+
+    const relationshipSnapshot = await getDocs(relationshipsQuery);
+
+    const followerUsers = await Promise.all(
+      relationshipSnapshot.docs.map(async (relationshipDoc) => {
+        const relationship = relationshipDoc.data();
+        const followerId = relationship.requesterId;
+
+        if (!followerId) return null;
+
+        const profileRef = doc(db, "publicProfiles", followerId);
+        const profileSnap = await getDoc(profileRef);
+
+        if (!profileSnap.exists()) return null;
+
+        return {
+          id: followerId,
+          ...profileSnap.data(),
+        };
+      })
+    );
+
+    setFollowers(followerUsers.filter(Boolean));
+  } catch (error) {
+    console.log("Error loading followers:", error);
+    setError("Unable to load followers. Please try again.");
+  } finally {
+    setLoading(false);
+  }
+};
   const openProfile = (person) => {
     navigation.navigate("UserProfile", {
       user: person,
@@ -218,7 +239,12 @@ const user = route?.params?.user || {
 
       {/* ================= EMPTY STATE ================= */}
 
-      {followers.length === 0 ? (
+      {error ? (
+  <View style={styles.emptyContainer}>
+    <Text style={styles.emptyTitle}>Followers unavailable</Text>
+    <Text style={styles.emptySubtitle}>{error}</Text>
+  </View>
+) : followers.length === 0 ? (
         <View style={styles.emptyContainer}>
           <View style={styles.emptyIconCircle}>
             <Ionicons

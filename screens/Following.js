@@ -11,62 +11,85 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { db, auth } from "../firebase";
-import { doc, getDoc } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+} from "firebase/firestore";
 import Ionicons from "@expo/vector-icons/Ionicons";
 
 export default function Following({ route, navigation }) {
-  const user = route?.params?.user || {
-    id: auth.currentUser?.uid,
-  };
+  const routeUser = route?.params?.user;
 
+const userId =
+  routeUser?.id ||
+  routeUser?.uid ||
+  auth.currentUser?.uid;
+
+  const [error, setError] = useState("");
   const [following, setFollowing] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (user?.id) {
+    if (userId) {
       loadFollowing();
     } else {
       setFollowing([]);
       setLoading(false);
     }
-  }, [user?.id]);
+}, [userId]);
 
   const loadFollowing = async () => {
-    try {
-      const userRef = doc(db, "users", user.id);
-      const userSnap = await getDoc(userRef);
+  setLoading(true);
+  setError("");
 
-      if (!userSnap.exists()) {
-        setFollowing([]);
-        return;
-      }
+  try {
+    const currentUid = auth.currentUser?.uid;
 
-      const userData = userSnap.data();
-      const followingIds = userData.following || [];
-
-      const followingUsers = await Promise.all(
-        followingIds.map(async (uid) => {
-          const followingRef = doc(db, "users", uid);
-          const followingSnap = await getDoc(followingRef);
-
-          if (followingSnap.exists()) {
-            return {
-              id: uid,
-              ...followingSnap.data(),
-            };
-          }
-
-          return null;
-        })
-      );
-
-      setFollowing(followingUsers.filter(Boolean));
-    } catch (error) {
-      console.log("Error loading following:", error);
-    } finally {
-      setLoading(false);
+    if (!currentUid || currentUid !== userId) {
+      setFollowing([]);
+      setError("You can view your own following list for now.");
+      return;
     }
-  };
+
+    const relationshipsQuery = query(
+      collection(db, "followRelationships"),
+      where("requesterId", "==", userId),
+      where("status", "==", "accepted")
+    );
+
+    const relationshipSnapshot = await getDocs(relationshipsQuery);
+
+    const followingUsers = await Promise.all(
+      relationshipSnapshot.docs.map(async (relationshipDoc) => {
+        const relationship = relationshipDoc.data();
+        const followingId = relationship.recipientId;
+
+        if (!followingId) return null;
+
+        const profileRef = doc(db, "publicProfiles", followingId);
+        const profileSnap = await getDoc(profileRef);
+
+        if (!profileSnap.exists()) return null;
+
+        return {
+          id: followingId,
+          ...profileSnap.data(),
+        };
+      })
+    );
+
+    setFollowing(followingUsers.filter(Boolean));
+  } catch (error) {
+    console.log("Error loading following:", error);
+    setError("Unable to load following list. Please try again.");
+  } finally {
+    setLoading(false);
+  }
+};
 
   const openProfile = (person) => {
     navigation.navigate("UserProfile", {
@@ -227,7 +250,12 @@ export default function Following({ route, navigation }) {
 
       {/* ================= EMPTY STATE ================= */}
 
-      {following.length === 0 ? (
+      {error ? (
+  <View style={styles.emptyContainer}>
+    <Text style={styles.emptyTitle}>Following unavailable</Text>
+    <Text style={styles.emptySubtitle}>{error}</Text>
+  </View>
+) : following.length === 0 ? (
         <View style={styles.emptyContainer}>
           <View style={styles.emptyIconCircle}>
             <Ionicons

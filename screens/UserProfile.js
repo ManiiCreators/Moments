@@ -1,129 +1,175 @@
+
 import React, { useState, useEffect, useRef } from "react";
-import { View, Text, Image, TouchableOpacity } from "react-native";
+import {
+  View,
+  Text,
+  Image,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+} from "react-native";
+
 import { auth, db } from "../firebase";
+
 import {
   doc,
-  updateDoc,
-  arrayUnion,
-  arrayRemove,
   getDoc,
-  collection,
-  addDoc,
-  serverTimestamp,
+  deleteDoc,
 } from "firebase/firestore";
+
+import { followUser as createFollow } from "./followService";
 
 export default function UserProfile({ route, navigation }) {
   const { user } = route.params;
-  const followInProgress = useRef(false);
-  const [isFollowing, setIsFollowing] = useState(false);
-  const [followersCount, setFollowersCount] = useState(
-  user.followers?.length || 0
-);
+  const userId = user.id || user.uid;
 
-useEffect(() => {
-  const checkFollowingStatus = async () => {
+  const followInProgress = useRef(false);
+
+  const [profile, setProfile] = useState(user);
+  const [followStatus, setFollowStatus] = useState("none");
+  const [followersCount, setFollowersCount] = useState(
+    user.followersCount || user.followers?.length || 0
+  );
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadProfile = async () => {
+      try {
+        const currentUser = auth.currentUser;
+        if (!currentUser || !userId) return;
+
+        const publicRef = doc(db, "publicProfiles", userId);
+        const publicSnap = await getDoc(publicRef);
+
+        if (!publicSnap.exists()) {
+          throw new Error("This profile is unavailable.");
+        }
+
+        const publicData = publicSnap.data();
+
+        if (!active) return;
+
+        setProfile({
+          ...publicData,
+          id: userId,
+        });
+
+        setFollowersCount(
+          publicData.followersCount || 0
+        );
+
+        if (currentUser.uid === userId) return;
+
+        const relationshipId = `${currentUser.uid}_${userId}`;
+
+        const relationshipRef = doc(
+          db,
+          "followRelationships",
+          relationshipId
+        );
+
+        const relationshipSnap = await getDoc(relationshipRef);
+
+        if (!active) return;
+
+        if (relationshipSnap.exists()) {
+          setFollowStatus(relationshipSnap.data().status);
+        } else {
+          setFollowStatus("none");
+        }
+      } catch (error) {
+        console.log("User profile loading error:", error);
+
+        if (active) {
+          Alert.alert(
+            "Profile unavailable",
+            error.message || "Unable to load this profile."
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    loadProfile();
+
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
+  const handleFollow = async () => {
+    if (followInProgress.current) return;
+
+    followInProgress.current = true;
+
     try {
       const currentUser = auth.currentUser;
 
-     if (!currentUser) return;
+      if (!currentUser) {
+        Alert.alert("Login required", "Please log in again.");
+        return;
+      }
 
-      // Don't allow a user to follow themselves
-      if (currentUser.uid === user.id) {
-      setIsFollowing(false);
-      return;
-     }
+      if (currentUser.uid === userId) return;
 
-      const userRef = doc(db, "users", user.id);
-      const userSnap = await getDoc(userRef);
+      const result = await createFollow(userId);
 
-      if (userSnap.exists()) {
-        const latestUserData = userSnap.data();
-        const followers = latestUserData.followers || [];
-
-        setIsFollowing(followers.includes(currentUser.uid));
-        setFollowersCount(followers.length);
+      if (result.status === "accepted") {
+        setFollowStatus("accepted");
+        Alert.alert("Success", "You are now following this user.");
+      } else if (result.status === "pending") {
+        setFollowStatus("pending");
+        Alert.alert("Request sent", "Your follow request is pending.");
+      } else if (result.status === "already_following") {
+        setFollowStatus("accepted");
+      } else if (result.status === "request_pending") {
+        setFollowStatus("pending");
       }
     } catch (error) {
-      console.log("Error checking follow status:", error);
+      console.log("Follow error:", error);
+      Alert.alert("Follow failed", error.message);
+    } finally {
+      followInProgress.current = false;
     }
   };
 
-  checkFollowingStatus();
-}, [user.id]);
+  const handleUnfollow = async () => {
+    if (followInProgress.current) return;
 
-  const followUser = async () => {
-  if (followInProgress.current) return;
+    followInProgress.current = true;
 
-  followInProgress.current = true;
+    try {
+      const currentUser = auth.currentUser;
+      if (!currentUser) return;
 
-  try {
-    const currentUser = auth.currentUser;
+      const relationshipId = `${currentUser.uid}_${userId}`;
 
-   if (!currentUser) return;
+      await deleteDoc(
+        doc(db, "followRelationships", relationshipId)
+      );
 
-  // Don't allow self-follow
-  if (currentUser.uid === user.id) {
-  alert("You cannot follow yourself.");
-  return;
-   }
+      setFollowStatus("none");
+      Alert.alert("Success", "You unfollowed this user.");
+    } catch (error) {
+      console.log("Unfollow error:", error);
+      Alert.alert("Unfollow failed", error.message);
+    } finally {
+      followInProgress.current = false;
+    }
+  };
 
-   if (isFollowing) {
-  // Unfollow
-  await updateDoc(doc(db, "users", user.id), {
-    followers: arrayRemove(currentUser.uid),
-  });
-
-  await updateDoc(doc(db, "users", currentUser.uid), {
-    following: arrayRemove(user.id),
-  });
-
-  setIsFollowing(false);
-  setFollowersCount((prev) => prev - 1);
-  alert("Unfollowed!");
-} 
-else {
-  // Follow
-  await updateDoc(doc(db, "users", user.id), {
-    followers: arrayUnion(currentUser.uid),
-  });
-
-  await updateDoc(doc(db, "users", currentUser.uid), {
-    following: arrayUnion(user.id),
-  });
-
-  // Get follower's profile from Firestore
-const followerRef = doc(db, "users", currentUser.uid);
-const followerSnap = await getDoc(followerRef);
-
-const followerData = followerSnap.exists()
-  ? followerSnap.data()
-  : {};
-
-const followerName = followerData.name || "Someone";
-
-// Create follow notification
-await addDoc(collection(db, "Notification"), {
-  userId: user.id,
-  senderId: currentUser.uid,
-  senderName: followerName,
-  senderPhotoURL: followerData.photoURL || "",
-  type: "follow",
-  message: followerName + " started following you",
-  isRead: false,
-  createdAt: serverTimestamp(),
-});
-
-  setIsFollowing(true);
-  setFollowersCount((prev) => prev + 1);
-  alert("Followed successfully!");
-}
+  if (loading) {
+    return (
+      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+        <ActivityIndicator size="large" color="#007AFF" />
+      </View>
+    );
   }
- catch (error) {
-  console.log(error);
-} finally {
-  followInProgress.current = false;
-}
-};
+
+  const isOwnProfile = auth.currentUser?.uid === userId;
 
   return (
     <View
@@ -136,8 +182,8 @@ await addDoc(collection(db, "Notification"), {
     >
       <Image
         source={
-          user.photoURL
-            ? { uri: user.photoURL }
+          profile.photoURL
+            ? { uri: profile.photoURL }
             : require("../assets/icon.png")
         }
         style={{
@@ -148,97 +194,92 @@ await addDoc(collection(db, "Notification"), {
         }}
       />
 
-      <Text
-        style={{
-          fontSize: 28,
-          fontWeight: "bold",
-          marginTop: 20,
-        }}
-      >
-        {user.name}
+      <Text style={{ fontSize: 28, fontWeight: "bold", marginTop: 20 }}>
+        {profile.name || "Moments User"}
       </Text>
 
-      <Text
-        style={{
-          fontSize: 18,
-          marginTop: 10,
-        }}
-      >
-        {user.bio || "No bio yet"}
+      <Text style={{ fontSize: 18, marginTop: 10 }}>
+        {profile.bio || "No bio yet"}
       </Text>
 
       <TouchableOpacity
-     onPress={() =>
-     navigation.navigate("Followers", {
-      user: user,
-     })
-    }
-     style={{ marginTop: 10 }}
-    >
-  <Text style={{ fontSize: 16 }}>
-    Followers: {followersCount}
-  </Text>
-</TouchableOpacity>
+        onPress={() =>
+          navigation.navigate("Followers", { user: profile })
+        }
+        style={{ marginTop: 10 }}
+      >
+        <Text style={{ fontSize: 16 }}>
+          Followers: {followersCount}
+        </Text>
+      </TouchableOpacity>
 
-  <TouchableOpacity
-  onPress={() =>
-    navigation.navigate("Following", {
-      user: user,
-    })
-  }
-  style={{ marginTop: 10 }}
-  >
-  <Text style={{ fontSize: 16 }}>
-    Following: {user.following?.length || 0}
-  </Text>
-  </TouchableOpacity>
-  {auth.currentUser?.uid !== user.id && (
-  <TouchableOpacity
-    onPress={followUser}
-    style={{
-      backgroundColor: isFollowing ? "#888" : "#007AFF",
-      padding: 15,
-      borderRadius: 10,
-      marginTop: 20,
-    }}
-  >
-    <Text
-      style={{
-        color: "white",
-        textAlign: "center",
-        fontWeight: "bold",
-        fontSize: 18,
-      }}
-    >
-      {isFollowing ? "Following" : "Follow"}
-    </Text>
-   </TouchableOpacity>
-   )}
-   <TouchableOpacity
-   onPress={() =>
-    navigation.navigate("Chat", {
-      user: user,
-    })
-  }
-  style={{
-    backgroundColor: "#28A745",
-    padding: 15,
-    borderRadius: 10,
-    marginTop: 15,
-    width: 150,
-  }}
->
-  <Text
-    style={{
-      color: "white",
-      textAlign: "center",
-      fontWeight: "bold",
-      fontSize: 18,
-    }}
-  >
-    💬 Message
-  </Text>
-</TouchableOpacity>
+      {!isOwnProfile && (
+        <>
+          <TouchableOpacity
+            onPress={
+              followStatus === "accepted"
+                ? handleUnfollow
+                : followStatus === "pending"
+                ? undefined
+                : handleFollow
+            }
+            disabled={
+              followInProgress.current ||
+              followStatus === "pending"
+            }
+            style={{
+              backgroundColor:
+                followStatus === "accepted"
+                  ? "#888"
+                  : followStatus === "pending"
+                  ? "#999"
+                  : "#007AFF",
+              padding: 15,
+              borderRadius: 10,
+              marginTop: 20,
+            }}
+          >
+            <Text
+              style={{
+                color: "white",
+                textAlign: "center",
+                fontWeight: "bold",
+                fontSize: 18,
+              }}
+            >
+              {followStatus === "accepted"
+                ? "Following"
+                : followStatus === "pending"
+                ? "Requested"
+                : "Follow"}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() =>
+              navigation.navigate("Chat", { user: profile })
+            }
+            style={{
+              backgroundColor: "#28A745",
+              padding: 15,
+              borderRadius: 10,
+              marginTop: 15,
+              width: 150,
+            }}
+          >
+            <Text
+              style={{
+                color: "white",
+                textAlign: "center",
+                fontWeight: "bold",
+                fontSize: 18,
+              }}
+            >
+              💬 Message
+            </Text>
+          </TouchableOpacity>
+        </>
+      )}
     </View>
   );
 }

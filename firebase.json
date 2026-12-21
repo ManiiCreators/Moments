@@ -1,0 +1,14 @@
+
+{
+  "firestore": {
+    "rules": "firestore.rules.audit"
+  },
+  "emulators": {
+    "firestore": {
+      "port": 8085
+    },
+    "ui": {
+      "enabled": false
+    }
+  }
+}
