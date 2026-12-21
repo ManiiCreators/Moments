@@ -83,9 +83,9 @@ export default function StoryViews({ route, navigation }) {
 
 
         const userRef = doc(
-          db,
-          "users",
-          view.viewerUid
+        db,
+        "publicProfiles",
+        view.viewerUid
         );
 
 

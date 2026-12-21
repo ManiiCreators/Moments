@@ -43,7 +43,8 @@ export default function Stories({ route, navigation }) {
   // --------------------------------------------------
 
   const saveStoryView = async () => {
-    try {
+  try {
+    console.log("LOGGED-IN UID:", auth.currentUser?.uid);
 
       const currentUser = auth.currentUser;
 
