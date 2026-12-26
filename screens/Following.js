@@ -63,24 +63,34 @@ const userId =
 
     const relationshipSnapshot = await getDocs(relationshipsQuery);
 
-    const followingUsers = await Promise.all(
-      relationshipSnapshot.docs.map(async (relationshipDoc) => {
-        const relationship = relationshipDoc.data();
-        const followingId = relationship.recipientId;
+   const followingUsers = await Promise.all(
+  relationshipSnapshot.docs.map(async (relationshipDoc) => {
+    try {
+      const relationship = relationshipDoc.data();
+      const followingId = relationship.recipientId;
 
-        if (!followingId) return null;
+      if (!followingId) return null;
 
-        const profileRef = doc(db, "publicProfiles", followingId);
-        const profileSnap = await getDoc(profileRef);
+      const profileRef = doc(db, "publicProfiles", followingId);
+      const profileSnap = await getDoc(profileRef);
 
-        if (!profileSnap.exists()) return null;
+      if (!profileSnap.exists()) return null;
 
-        return {
-          id: followingId,
-          ...profileSnap.data(),
-        };
-      })
-    );
+      return {
+        id: followingId,
+        ...profileSnap.data(),
+      };
+    } catch (profileError) {
+      console.log(
+        "Skipping unavailable following profile:",
+        profileError.code || profileError.message
+      );
+      return null;
+    }
+  })
+);
+
+setFollowing(followingUsers.filter(Boolean));
 
     setFollowing(followingUsers.filter(Boolean));
   } catch (error) {

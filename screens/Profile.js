@@ -430,73 +430,7 @@ const uploadToCloudinary = async (imageUri) => {
 
   /* ================= SAVE PROFILE ================= */
 
-  const saveProfile = async () => {
-    if (loading) return;
-
-    if (!auth.currentUser) {
-      Alert.alert(
-        "Error",
-        "Please login again."
-      );
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      const uploadedProfileImage =
-        await uploadToCloudinary(
-          profileImage
-        );
-
-      const uploadedCoverImage =
-        await uploadToCloudinary(
-          coverImage
-        );
-
-      await setDoc(
-        doc(
-  db,
-  "publicProfiles",
-  auth.currentUser.uid
-        ),
-        {
-          name,
-          username,
-          bio,
-          photoURL:
-            uploadedProfileImage,
-          coverURL:
-            uploadedCoverImage,
-        },
-        {
-          merge: true,
-        }
-      );
-
-      setProfileImage(
-        uploadedProfileImage
-      );
-
-      setCoverImage(
-        uploadedCoverImage
-      );
-
-      Alert.alert(
-        "Success 🎉",
-        "Profile saved successfully!"
-      );
-    } catch (error) {
-      console.log(error);
-
-      Alert.alert(
-        "Error",
-        error.message
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  
 
 /* ================= LOADMYMOMENTS ================= */
 
@@ -1342,7 +1276,15 @@ const loadMyImpact = async () => {
          subtitle="Manage your account privacy"
          onPress={openPrivacySettings}
          />
+         
+         <View style={styles.menuDivider} />
 
+        <MenuItem
+        icon="ban-outline"
+        title="Blocked Users"
+        subtitle="Manage accounts you've blocked"
+        onPress={() => navigation.navigate("BlockedUsers")}
+        />
 
           <View
             style={styles.menuDivider}

@@ -14,13 +14,15 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 
-import { db } from "../firebase";
+import { auth, db } from "../firebase";
 
 import {
   collection,
   getDocs,
   doc,
   getDoc,
+  query,
+  where,
 } from "firebase/firestore";
 
 
@@ -44,17 +46,25 @@ useEffect(() => {
   let isActive = true;
 
   const searchPeople = async () => {
+    if (activeTab !== "People") {
+      if (isActive) {
+        setLoading(false);
+        setError("");
+      }
+      return;
+    }
+
     const username = searchText
       .trim()
       .replace(/^@/, "")
       .toLowerCase();
 
-    if (activeTab !== "People") return;
-
     if (username.length < 3) {
-      setUsers([]);
-      setError("");
-      setLoading(false);
+      if (isActive) {
+        setUsers([]);
+        setError("");
+        setLoading(false);
+      }
       return;
     }
 
@@ -111,12 +121,16 @@ useEffect(() => {
 
       if (isActive) {
         setUsers([]);
-        setError("Unable to search people. Please try again.");
+        setError(
+          "Unable to search people. Please try again."
+        );
       }
     } finally {
       if (isActive) setLoading(false);
     }
   };
+
+  setLoading(activeTab === "People");
 
   const timer = setTimeout(searchPeople, 300);
 
@@ -125,6 +139,195 @@ useEffect(() => {
     clearTimeout(timer);
   };
 }, [searchText, activeTab]);
+
+// =====================================================
+// SEARCH MOMENTS BY EXACT ACCOUNT USERNAME
+// =====================================================
+
+useEffect(() => {
+  let isActive = true;
+
+  const loadAccountMoments = async () => {
+    if (activeTab !== "Moments") return;
+
+    const username = searchText
+      .trim()
+      .replace(/^@/, "")
+      .toLowerCase();
+
+    if (username.length < 3) {
+      setPosts([]);
+      setError("");
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError("");
+
+      const currentUser = auth.currentUser;
+
+      if (!currentUser) {
+        throw new Error("Please log in again.");
+      }
+
+      // Find the account using its exact username.
+      const lookupSnap = await getDoc(
+        doc(db, "usernameLookup", username)
+      );
+
+      if (!lookupSnap.exists()) {
+  // No exact username match: search the signed-in
+  // user's posts by caption or display name.
+  const currentUser = auth.currentUser;
+
+  if (!currentUser) {
+    throw new Error("Please log in again.");
+  }
+
+  const ownPostsQuery = query(
+    collection(db, "posts"),
+    where("userId", "==", currentUser.uid)
+  );
+
+  const ownSnapshot = await getDocs(ownPostsQuery);
+
+  if (isActive) {
+    setPosts(
+      ownSnapshot.docs.map((postDoc) => ({
+        id: postDoc.id,
+        ...postDoc.data(),
+      }))
+    );
+  }
+
+  return;
+}
+
+      const accountUid = lookupSnap.data().uid;
+
+      if (!accountUid) {
+        if (isActive) setPosts([]);
+        return;
+      }
+
+      // Get the account's public profile.
+      const profileSnap = await getDoc(
+        doc(db, "publicProfiles", accountUid)
+      );
+
+      if (!profileSnap.exists()) {
+        if (isActive) setPosts([]);
+        return;
+      }
+
+      const profile = profileSnap.data();
+
+     
+let postSnapshots = [];
+
+// Your own Moments.
+if (accountUid === currentUser.uid) {
+  const ownQuery = query(
+    collection(db, "posts"),
+    where("userId", "==", accountUid)
+  );
+
+  const ownSnapshot = await getDocs(ownQuery);
+  postSnapshots.push(...ownSnapshot.docs);
+
+} else {
+  // Check accepted follower status first.
+  const relationshipSnap = await getDoc(
+    doc(
+      db,
+      "followRelationships",
+      `${currentUser.uid}_${accountUid}`
+    )
+  );
+
+  const isAcceptedFollower =
+    relationshipSnap.exists() &&
+    relationshipSnap.data().status === "accepted";
+
+  // Public posts only for public accounts.
+  if (profile.isPrivate === false) {
+    const publicQuery = query(
+      collection(db, "posts"),
+      where("userId", "==", accountUid),
+      where("visibility", "==", "public")
+    );
+
+    const publicSnapshot = await getDocs(publicQuery);
+    postSnapshots.push(...publicSnapshot.docs);
+  }
+
+  // Followers-only posts for accepted followers.
+  if (isAcceptedFollower) {
+    const followersQuery = query(
+      collection(db, "posts"),
+      where("userId", "==", accountUid),
+      where("visibility", "==", "followers")
+    );
+
+    const followersSnapshot = await getDocs(followersQuery);
+    postSnapshots.push(...followersSnapshot.docs);
+  }
+}
+
+
+      const accountMoments = postSnapshots.map((postDoc) => ({
+        id: postDoc.id,
+        ...postDoc.data(),
+        userName:
+          postDoc.data().userName ||
+          profile.name ||
+          "Unknown User",
+        username: profile.username || username,
+        userPhoto:
+          postDoc.data().userPhoto ||
+          profile.photoURL ||
+          null,
+      }));
+
+      if (isActive) {
+        setPosts(accountMoments);
+      }
+
+    } catch (err) {
+      console.log(
+        "ACCOUNT MOMENTS SEARCH ERROR:",
+        err.code,
+        err.message
+      );
+
+      if (isActive) {
+        setPosts([]);
+        setError(
+          "Unable to load this account's Moments."
+        );
+      }
+    } finally {
+      if (isActive) {
+        setLoading(false);
+      }
+    }
+  };
+
+  const timer = setTimeout(loadAccountMoments, 300);
+
+  return () => {
+    isActive = false;
+    clearTimeout(timer);
+  };
+
+}, [searchText, activeTab]);
+
+// =====================================================
+// SECURE MOMENTS SEARCH — OWN POSTS
+// =====================================================
+
+
 
   // =====================================================
   // SEARCH TEXT
@@ -147,27 +350,24 @@ const filteredUsers = users;
   // =====================================================
 
   const filteredPosts = useMemo(() => {
+  if (!normalizedSearch) return [];
 
-    if (!normalizedSearch) {
-      return [];
-    }
+  const search = normalizedSearch.replace(/^@/, "");
 
-    return posts.filter((post) => {
+  return posts.filter((post) => {
+    const caption = (post.caption || "").toLowerCase();
+    const name = (post.userName || "").toLowerCase();
+    const username = (post.username || "")
+      .toLowerCase()
+      .replace(/^@/, "");
 
-      const caption =
-        post.caption?.toLowerCase() || "";
-
-      const userName =
-        post.userName?.toLowerCase() || "";
-
-      return (
-        caption.includes(normalizedSearch) ||
-        userName.includes(normalizedSearch)
-      );
-
-    });
-
-  }, [posts, normalizedSearch]);
+    return (
+      caption.includes(normalizedSearch) ||
+      name.includes(normalizedSearch) ||
+      username.includes(search)
+    );
+  });
+}, [posts, normalizedSearch]);
 
 
   // =====================================================
@@ -203,17 +403,15 @@ const filteredUsers = users;
   // =====================================================
 
   const openMoment = (post) => {
+  Keyboard.dismiss();
 
-    Keyboard.dismiss();
-
-    navigation.navigate(
-      "Moments",
-      {
-        postId: post.id,
-      }
-    );
-
-  };
+  navigation.navigate("MainTabs", {
+    screen: "Moments",
+    params: {
+      postId: post.id,
+    },
+  });
+};
 
 
   // =====================================================

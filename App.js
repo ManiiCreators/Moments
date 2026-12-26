@@ -13,6 +13,7 @@ import RaiseQuestion from "./screens/RaiseQuestion";
 import Profile from "./screens/Profile";
 import EditProfile from "./screens/EditProfile";
 import PrivacySettings from "./screens/PrivacySettings";
+import BlockedUsers from "./screens/BlockedUsers";
 import React, { useEffect, useState } from "react";
 import { auth } from "./firebase";
 import { onAuthStateChanged } from "firebase/auth";
@@ -83,6 +84,7 @@ if (loading) {
       <Stack.Screen name="UserProfile" component={UserProfile}/>
       <Stack.Screen name="EditProfile" component={EditProfile} />
       <Stack.Screen name="PrivacySettings"  component={PrivacySettings} />
+      <Stack.Screen name="BlockedUsers" component={BlockedUsers} />
       <Stack.Screen name="MyInitiatives" component={MyInitiatives} />
       <Stack.Screen name="JoinedInitiatives" component={JoinedInitiatives} />
       <Stack.Screen name="InitiativeDetails" component={InitiativeDetails} />
