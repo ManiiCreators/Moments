@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import { View, Text, TextInput, TouchableOpacity, FlatList, Image, KeyboardAvoidingView, Platform, Modal, Pressable,} from "react-native";
 import { auth, db } from "../firebase";
-import { collection, addDoc, setDoc, query, orderBy, onSnapshot, Timestamp, doc, deleteDoc, arrayUnion,} from "firebase/firestore";
+import { collection, addDoc, setDoc, query, orderBy, onSnapshot, Timestamp, doc,updateDoc, deleteDoc, arrayUnion,} from "firebase/firestore";
 
 export default function Chat({ route, navigation }) {
   const { user, userId } = route.params || {};
@@ -21,6 +21,7 @@ const [optionsVisible, setOptionsVisible] = useState(false);
 
   const currentUserId = auth.currentUser?.uid;
   const otherUserId = user?.uid || user?.id;
+
 
 // Update MY online status
 useEffect(() => {
@@ -237,7 +238,7 @@ const handleSend = async () => {
   const text = message.trim();
 
   try {
-    console.log("Sending:", text);
+    
 
     // Create reply data
     const replyData = replyingTo
@@ -248,14 +249,13 @@ const handleSend = async () => {
         }
       : null;
 
-    // STEP 1: Create/update chat
-    await setDoc(
-      doc(db, "chats", chatId),
-      {
-        participants: [
-          currentUserId,
-          otherUserId,
-        ],
+    // STEP 1: Keep participant order consistent for both users
+const participants = [currentUserId, otherUserId].sort();
+
+await setDoc(
+  doc(db, "chats", chatId),
+  {
+    participants,
         lastMessage: text,
         lastMessageAt: Timestamp.now(),
         userName: user?.name || "Unknown User",
@@ -266,7 +266,16 @@ const handleSend = async () => {
 
     console.log("Chat updated successfully");
 
+    // DEBUG: Check sender and recipient IDs
+    
     // STEP 2: Send message
+
+       console.log("STEP 2: Starting message creation", {
+  chatId,
+  senderId: currentUserId,
+  otherUserId,
+});
+
     await addDoc(
       collection(db, "chats", chatId, "messages"),
       {
@@ -275,9 +284,10 @@ const handleSend = async () => {
         createdAt: Timestamp.now(),
         status: "sent",
         replyTo: replyData,
-      }
+            }
     );
 
+    console.log("STEP 2: Message created successfully");
     console.log("MESSAGE SENT SUCCESSFULLY");
 
     // Clear input
